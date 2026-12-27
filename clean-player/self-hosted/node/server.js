@@ -513,7 +513,17 @@ async function discoverStream(matchUrl) {
   const valid = sourceMatchUrl(matchUrl, 'https://tvsiiir.co/');
   if (!valid) throw new Error('Invalid SirTV match page URL');
   const cached = streamCache.get(valid);
-  if (cached && Date.now() - cached.at < (cached.streamUrl ? 90000 : 2500)) return cached;
+  if (cached?.streamUrl) {
+    // Official SNRT event pages are stable; unlike the underlying CDN token,
+    // the player URL does not expire and should not be re-scraped away.
+    try {
+      validateOfficialArryadiaEventUrl(cached.streamUrl);
+      return cached;
+    } catch {}
+    if (Date.now() - cached.at < 90000) return cached;
+  } else if (cached && Date.now() - cached.at < 2500) {
+    return cached;
+  }
   const pageHtml = await fetchText(valid, 20000);
   let streamUrl = playerUrlFromHtml(pageHtml, valid) || dynamicPlayerUrlFromHtml(pageHtml, valid);
   if (!streamUrl) {
