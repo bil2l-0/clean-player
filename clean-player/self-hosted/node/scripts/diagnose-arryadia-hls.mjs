@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const streamsPath = path.join(here, '..', 'data', 'streams.json');
-const baseUrl = (process.env.CLEAN_PLAYER_URL || 'https://clean-player.enzonic.dev').replace(/\\/+$/, '');
+const baseUrl = (process.env.CLEAN_PLAYER_URL || 'https://clean-player.enzonic.dev').replace(/\/+$/, '');
 const fixtureId = '4922883';
 const matchEntry = Object.entries(JSON.parse(fs.readFileSync(streamsPath, 'utf8')))
   .find(([matchUrl, item]) => new URL(matchUrl).searchParams.get('m') === fixtureId &&
@@ -20,7 +20,7 @@ function safeUrl(value) {
 }
 
 function redactMetadata(text) {
-  return text.split(/\\r?\\n/)
+  return text.split(/\r?\n/)
     .filter(line => /^#EXT-X-(STREAM-INF|MEDIA|KEY|MAP|PART|SERVER-CONTROL)/.test(line))
     .slice(0, 12)
     .map(line => line.replace(/URI="[^"]*"/g, 'URI="[redacted]"'))
@@ -43,7 +43,7 @@ async function getText(label, url, headers = {}) {
       ' m3u8=' + isPlaylist);
     const metadata = redactMetadata(body);
     if (metadata) console.log(label + ' metadata: ' + metadata);
-    if (!response.ok) console.log(label + ' body: ' + body.slice(0, 180).replace(/\\s+/g, ' '));
+    if (!response.ok) console.log(label + ' body: ' + body.slice(0, 180).replace(/\s+/g, ' '));
     return { response, body, isPlaylist };
   } catch (error) {
     console.log(label + ': request failed: ' + error.message);
@@ -52,12 +52,12 @@ async function getText(label, url, headers = {}) {
 }
 
 function firstPlaylistUri(body) {
-  const lines = body.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
+  const lines = body.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const streamIndex = lines.findIndex(line => line.startsWith('#EXT-X-STREAM-INF'));
   if (streamIndex >= 0) {
     return lines.slice(streamIndex + 1).find(line => !line.startsWith('#')) || null;
   }
-  const map = body.match(/#EXT-X-MAP:[^\\r\\n]*URI="([^"]+)"/);
+  const map = body.match(/#EXT-X-MAP:[^\r\n]*URI="([^"]+)"/);
   if (map) return map[1];
   return lines.find(line => !line.startsWith('#')) || null;
 }
