@@ -61,6 +61,7 @@ jobs:
           git add clean-player/self-hosted/node/data/streams.json
           if ! git diff --cached --quiet; then
             git commit -m "Update discovered SirTV stream links"
+            git pull --rebase origin main
             git push
           else
             echo "No new stream URLs to persist."
