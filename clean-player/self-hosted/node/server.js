@@ -683,16 +683,30 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const matchUrl = sourceMatchUrl(body.matchUrl, 'https://tvsiiir.co/');
       if (!matchUrl) return send(res, 422, JSON.stringify({ ok: false, error: 'invalid SirTV match URL' }), 'application/json');
-      const streamUrl = validatePlayerUrl(body.streamUrl);
-      const player = new URL(streamUrl);
-      const playerMatch = player.searchParams.get('match') || player.searchParams.get('m') || '';
-      if (!/^\d+$/.test(playerMatch) || !player.searchParams.get('key')) {
-        return send(res, 422, JSON.stringify({ ok: false, error: 'player URL is missing match/key' }), 'application/json');
+      // Arryadia fixtures use a stable official SNRT event page, not a
+      // SirTV playerv5.php URL. Accept both supported player types.
+      let streamUrl = '';
+      let isOfficialEvent = false;
+      try {
+        streamUrl = validateOfficialArryadiaEventUrl(body.streamUrl);
+        isOfficialEvent = true;
+      } catch {
+        try { streamUrl = validatePlayerUrl(body.streamUrl); }
+        catch (error) {
+          return send(res, 422, JSON.stringify({ ok: false, error: String(error.message || error) }), 'application/json');
+        }
       }
-      const matchQuery = new URL(matchUrl).searchParams;
-      const sourceMatch = matchQuery.get('match') || matchQuery.get('m') || matchQuery.get('fixture') || '';
-      if (sourceMatch && /^\d+$/.test(sourceMatch) && sourceMatch !== playerMatch) {
-        return send(res, 422, JSON.stringify({ ok: false, error: 'player match ID does not match fixture URL' }), 'application/json');
+      if (!isOfficialEvent) {
+        const player = new URL(streamUrl);
+        const playerMatch = player.searchParams.get('match') || player.searchParams.get('m') || '';
+        if (!/^\d+$/.test(playerMatch) || !player.searchParams.get('key')) {
+          return send(res, 422, JSON.stringify({ ok: false, error: 'player URL is missing match/key' }), 'application/json');
+        }
+        const matchQuery = new URL(matchUrl).searchParams;
+        const sourceMatch = matchQuery.get('match') || matchQuery.get('m') || matchQuery.get('fixture') || '';
+        if (sourceMatch && /^\d+$/.test(sourceMatch) && sourceMatch !== playerMatch) {
+          return send(res, 422, JSON.stringify({ ok: false, error: 'player match ID does not match fixture URL' }), 'application/json');
+        }
       }
 
       let found = false;
