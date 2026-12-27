@@ -649,7 +649,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const ids = [...new Set((Array.isArray(body.matchIds) ? body.matchIds : [])
         .map(value => String(value || '').trim().toLowerCase())
-        .filter(value => /^m-\\d+$/.test(value)))];
+        .filter(value => /^m-\d+$/.test(value)))];
       if (!ids.length) return send(res, 200, JSON.stringify({ ok: true, removed: 0, message: 'No valid fixture IDs supplied.' }), 'application/json');
 
       const idSet = new Set(ids);
@@ -665,7 +665,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       fs.mkdirSync(path.dirname(streamsFile), { recursive: true });
-      fs.writeFileSync(streamsFile, JSON.stringify(savedStreams, null, 2) + '\\n');
+      fs.writeFileSync(streamsFile, JSON.stringify(savedStreams, null, 2) + '\n');
       streamCache.clear();
       savedStreamsMtime = 0;
       loadSavedStreams();
