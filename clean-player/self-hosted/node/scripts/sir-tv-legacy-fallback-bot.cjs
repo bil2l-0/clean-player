@@ -235,6 +235,7 @@ async function scrapeKnownHardPage(browser, hardUrl) {
   page.setDefaultNavigationTimeout(30000);
   let detectedHls = null;
   let detectedOfficialEvent = null;
+  const pendingApiResponses = new Set();
   const capture = value => {
     const apiEvent = officialArryadiaEventFromApi(value, hardUrl);
     if (apiEvent) detectedOfficialEvent = apiEvent;
@@ -242,11 +243,10 @@ async function scrapeKnownHardPage(browser, hardUrl) {
     if (isDirectHls(value, hardUrl)) detectedHls = value;
   };
   page.on('request', r => capture(r.url()));
-  page.on('response', async r => {
+  page.on('response', r => {
     capture(r.url());
-    // EasyBroadcast's official player resolves the event through /api/events/{id};
-    // the media URL may only appear inside that JSON response, not in a request URL.
-    if (officialArryadiaEventFromApi(r.url(), hardUrl)) {
+    if (!officialArryadiaEventFromApi(r.url(), hardUrl)) return;
+    const pending = (async () => {
       try {
         const body = await r.text();
         const match = body.match(/73_arryadia_[a-z0-9_-]+/i);
@@ -256,7 +256,9 @@ async function scrapeKnownHardPage(browser, hardUrl) {
         const event = stream && officialArryadiaEventFromHls(stream, hardUrl);
         if (event) detectedOfficialEvent = event;
       } catch {}
-    }
+    })();
+    pendingApiResponses.add(pending);
+    pending.finally(() => pendingApiResponses.delete(pending));
   });
   try {
     await page.goto(hardUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -271,6 +273,7 @@ async function scrapeOne(browser, match) {
   let detected=null;
   let detectedHls=null;
   let detectedOfficialEvent=null;
+  const pendingApiResponses=new Set();
   const captureStreamUrl=value=>{
     if(isHard(value,page.url()))detected=value;
     const apiEvent = officialArryadiaEventFromApi(value, page.url());
@@ -279,9 +282,10 @@ async function scrapeOne(browser, match) {
     if(isDirectHls(value,page.url()))detectedHls=value;
   };
   page.on('request',r=>captureStreamUrl(r.url()));
-  page.on('response',async r=>{
+  page.on('response',r=>{
     captureStreamUrl(r.url());
-    if(officialArryadiaEventFromApi(r.url(),page.url())){
+    if(!officialArryadiaEventFromApi(r.url(),page.url()))return;
+    const pending=(async()=>{
       try{
         const body=await r.text();
         const match=body.match(/73_arryadia_[a-z0-9_-]+/i);
@@ -291,7 +295,9 @@ async function scrapeOne(browser, match) {
         const event=stream&&officialArryadiaEventFromHls(stream,page.url());
         if(event)detectedOfficialEvent=event;
       }catch{}
-    }
+    })();
+    pendingApiResponses.add(pending);
+    pending.finally(()=>pendingApiResponses.delete(pending));
   });
   try {
     for(const listUrl of LISTS){
@@ -303,6 +309,7 @@ async function scrapeOne(browser, match) {
         console.log('Legacy match found by',fixture.method,'on',new URL(listUrl).hostname);
         await page.goto(fixture.href,{waitUntil:'domcontentloaded',timeout:30000});
         await sleep(2200);
+        if(pendingApiResponses.size) await Promise.allSettled([...pendingApiResponses]);
         let hard=await inspectLive(page)||detected;
         if(!hard || !isHard(hard,page.url())) continue;
         await page.goto(new URL(hard,page.url()).href,{waitUntil:'domcontentloaded',timeout:30000});
