@@ -358,6 +358,8 @@ function fixtureIdFromUrl(value) {
       const id = u.searchParams.get(key);
       if (id && /^\d+$/.test(id)) return id;
     }
+    const pathMatch = u.pathname.match(/(?:^|\/)m-(\d+)(?:\/|$)/i);
+    if (pathMatch) return pathMatch[1];
   } catch {}
   return null;
 }
@@ -647,19 +649,20 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/bot/remove-matches' && req.method === 'POST') {
       if (!botAuthorized(req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorized' }), 'application/json');
       const body = await readJsonBody(req);
-      const ids = [...new Set((Array.isArray(body.matchIds) ? body.matchIds : [])
+      const activeIds = [...new Set((Array.isArray(body.activeMatchIds) ? body.activeMatchIds : [])
         .map(value => String(value || '').trim().toLowerCase())
         .filter(value => /^m-\d+$/.test(value)))];
-      if (!ids.length) return send(res, 200, JSON.stringify({ ok: true, removed: 0, message: 'No valid fixture IDs supplied.' }), 'application/json');
+      // An empty/invalid source schedule must never wipe the saved stream table.
+      if (!activeIds.length) return send(res, 422, JSON.stringify({ ok: false, error: 'verified active match IDs are required' }), 'application/json');
 
-      const idSet = new Set(ids);
+      const activeSet = new Set(activeIds);
       const streamsFile = path.join(__dirname, 'data', 'streams.json');
       let savedStreams = {};
       try { savedStreams = JSON.parse(fs.readFileSync(streamsFile, 'utf8')); } catch {}
       let removed = 0;
       for (const matchUrl of Object.keys(savedStreams)) {
         const fixtureId = fixtureIdFromUrl(matchUrl);
-        if (fixtureId && idSet.has(('m-' + fixtureId).toLowerCase())) {
+        if (fixtureId && !activeSet.has(('m-' + fixtureId).toLowerCase())) {
           delete savedStreams[matchUrl];
           removed++;
         }
@@ -671,8 +674,8 @@ const server = http.createServer(async (req, res) => {
       loadSavedStreams();
       matchesCache.clear();
 
-      console.log('SirTV-removed fixtures purged from Clean Player:', ids.join(', '), 'saved streams:', removed);
-      return send(res, 200, JSON.stringify({ ok: true, removed, matchIds: ids }), 'application/json');
+      console.log('SirTV schedule reconciled on Clean Player:', activeIds.length, 'active fixtures; removed saved streams:', removed);
+      return send(res, 200, JSON.stringify({ ok: true, removed, activeMatchCount: activeIds.length }), 'application/json');
     }
 
     if (u.pathname === '/api/bot/save-stream' && req.method === 'POST') {
