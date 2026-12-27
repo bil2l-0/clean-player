@@ -162,6 +162,21 @@ const sourceHost = new URL(sourceUrl).hostname.toLowerCase();
 console.log('Fixture=' + fixtureId + ' savedAt=' + new Date(item.at).toISOString() +
   ' source=' + safeUrl(sourceUrl));
 
+try {
+  const apiResponse = await fetch(baseUrl + '/api/stream?url=' + encodeURIComponent(matchUrl), {
+    headers: { 'Accept': 'application/json' },
+    signal: AbortSignal.timeout(20000)
+  });
+  const apiData = await apiResponse.json();
+  const apiUrl = apiData.streamUrl || '';
+  console.log('CLEAN_PLAYER_MATCH_API status=' + apiResponse.status +
+    ' ok=' + Boolean(apiData.ok) +
+    ' usesOfficialArryadiaPage=' + apiUrl.startsWith('https://snrt.player.easybroadcast.io/events/73_arryadia_') +
+    ' returned=' + safeUrl(apiUrl));
+} catch (error) {
+  console.log('CLEAN_PLAYER_MATCH_API request failed: ' + error.message);
+}
+
 if (sourceHost === 'snrt.player.easybroadcast.io') {
   const official = await getText('OFFICIAL_SNRT_EVENT_PAGE', sourceUrl, {
     'User-Agent': 'Mozilla/5.0',
