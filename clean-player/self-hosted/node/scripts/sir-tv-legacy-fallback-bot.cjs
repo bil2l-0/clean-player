@@ -377,22 +377,46 @@ async function main() {
     // stale server-side files/caches left behind by an earlier bot run.
     const token = process.env.CLEAN_PLAYER_BOT_TOKEN || '';
     if (token && activeIds.size) {
-      const response = await fetch(BASE_URL + '/api/bot/remove-matches', {
-        method: 'POST',
-        headers: {
-          Authorization: 'Bearer ' + token,
-          'Content-Type': 'application/json',
-          Accept: 'application/json'
-        },
-        body: JSON.stringify({ activeMatchIds: [...activeIds] }),
-        signal: AbortSignal.timeout(30000)
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.ok) {
-        throw new Error('Clean Player live schedule reconciliation failed (' + response.status + '): ' + JSON.stringify(result));
+      // Cloudflare occasionally returns a transient 502 while the origin is
+      // restarting/overloaded. Retry once after the provider's 60s backoff,
+      // but never abort stream discovery: reconciliation is housekeeping and
+      // must not prevent the Arryadia/SNRT fallback from finding a player.
+      let reconciled = false;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          const response = await fetch(BASE_URL + '/api/bot/remove-matches', {
+            method: 'POST',
+            headers: {
+              Authorization: 'Bearer ' + token,
+              'Content-Type': 'application/json',
+              Accept: 'application/json'
+            },
+            body: JSON.stringify({ activeMatchIds: [...activeIds] }),
+            signal: AbortSignal.timeout(30000)
+          });
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok || !result.ok) {
+            const error = new Error('HTTP ' + response.status + ': ' + JSON.stringify(result));
+            error.status = response.status;
+            throw error;
+          }
+          console.log('Clean Player live server synchronized with SirTV:', result.activeMatchCount,
+            'active fixtures; removed saved streams:', result.removed);
+          reconciled = true;
+          break;
+        } catch (error) {
+          console.warn('Clean Player schedule reconciliation attempt ' + attempt + '/2 failed:', error.message);
+          if (attempt < 2 && (error.status === 502 || /502|503|504|timeout|fetch failed/i.test(error.message))) {
+            console.log('Waiting 60 seconds before retry; stream discovery will continue even if retry fails.');
+            await sleep(60000);
+          } else if (attempt < 2) {
+            break;
+          }
+        }
       }
-      console.log('Clean Player live server synchronized with SirTV:', result.activeMatchCount,
-        'active fixtures; removed saved streams:', result.removed);
+      if (!reconciled) {
+        console.warn('Live schedule cleanup was skipped this cycle; continuing with stream discovery.');
+      }
     } else if (!activeIds.size) {
       console.log('Skipped live cleanup because the verified SirTV schedules contained no identifiable fixtures.');
     } else {
