@@ -69,12 +69,12 @@ function validateOfficialArryadiaEventUrl(raw) {
   if (
     parsed.protocol !== 'https:' ||
     parsed.hostname.toLowerCase() !== 'snrt.player.easybroadcast.io' ||
-    !/^\\/events\\/73_arryadia_[a-z0-9_-]+\\/?$/i.test(parsed.pathname) ||
+    !/^\/events\/73_arryadia_[a-z0-9_-]+\/?$/i.test(parsed.pathname) ||
     parsed.search
   ) {
     throw new Error('رابط مشغّل SNRT غير مسموح');
   }
-  return parsed.origin + parsed.pathname.replace(/\\/$/, '');
+  return parsed.origin + parsed.pathname.replace(/\/$/, '');
 }
 function validateStreamUrl(raw) {
   try { return validatePlayerUrl(raw); } catch {}
