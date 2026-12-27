@@ -47,10 +47,11 @@ jobs:
           CLEAN_PLAYER_BOT_TOKEN: ${{ secrets.CLEAN_PLAYER_BOT_TOKEN }}
         run: node clean-player/self-hosted/node/scripts/sir-tv-stream-bot.cjs
 
-      - name: Refresh live legacy players and expiring Arryadia HLS links
+      - name: Refresh live legacy players, prune SirTV-removed fixtures, and normalize Arryadia links
         if: always()
         env:
           CLEAN_PLAYER_URL: https://clean-player.enzonic.dev
+          CLEAN_PLAYER_BOT_TOKEN: ${{ secrets.CLEAN_PLAYER_BOT_TOKEN }}
         run: node clean-player/self-hosted/node/scripts/sir-tv-legacy-fallback-bot.cjs
 
       - name: Persist discovered stream URLs in the repository
