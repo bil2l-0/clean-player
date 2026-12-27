@@ -74,6 +74,15 @@ function isDirectHls(value, base) {
       Boolean(u.searchParams.get('token'));
   } catch { return false; }
 }
+
+function officialArryadiaEventFromHls(value) {
+  try {
+    const u = new URL(value);
+    if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'cdn.live.easybroadcast.io') return null;
+    const match = u.pathname.match(/^\/abr_corp\/(73_arryadia_[a-z0-9_-]+)\/[^/]+\.m3u8$/i);
+    return match ? 'https://snrt.player.easybroadcast.io/events/' + match[1] : null;
+  } catch { return null; }
+}
 function isHard(value, base) {
   try {
     const u = new URL(value, base), h = u.hostname.toLowerCase();
@@ -248,8 +257,13 @@ async function main() {
     console.log('Direct Arryadia recovery: fixture 4922882');
     const direct = await scrapeKnownHardPage(browser, targetHardUrl);
     if (direct && isDirectHls(direct)) {
-      saveLocalStream(targetMatchUrl, direct);
-      console.log('Direct Arryadia EasyBroadcast HLS saved.');
+      const officialEvent = officialArryadiaEventFromHls(direct);
+      if (officialEvent) {
+        saveLocalStream(targetMatchUrl, officialEvent);
+        console.log('Saved stable official Arryadia player URL (no expiring CDN token).');
+      } else {
+        console.log('Arryadia HLS was detected but no official event page could be derived.');
+      }
     } else {
       console.log('Direct Arryadia HLS was not detected; keeping existing stream entry.');
     }
@@ -290,8 +304,16 @@ async function main() {
           const fixtureId=new URL(match.matchUrl).searchParams.get('match')||new URL(match.matchUrl).searchParams.get('m')||new URL(match.matchUrl).searchParams.get('fixture');
           if(fixtureId && playerId!==fixtureId){console.log('Rejected: fixture/player ID mismatch.');continue;}
         }
-        saveLocalStream(match.matchUrl, streamUrl);
-        console.log('Legacy fallback saved locally:',match.id);
+        const savedStreamUrl = isDirectHls(streamUrl)
+          ? officialArryadiaEventFromHls(streamUrl)
+          : streamUrl;
+        if (!savedStreamUrl) {
+          console.log('Rejected direct HLS URL: no official Arryadia event page could be derived.');
+          continue;
+        }
+        saveLocalStream(match.matchUrl, savedStreamUrl);
+        console.log('Legacy fallback saved locally:',match.id,
+          isDirectHls(streamUrl) ? '(official Arryadia player)' : '(SirTV player)');
       }catch(e){console.error('Legacy fallback failed for',match.id,':',e.message);}
     }
   } finally { await fallbackBrowser.close(); }
