@@ -278,7 +278,7 @@ async function scrapeOne(browser, match) {
     return null;
   } finally { await page.close().catch(()=>{}); }
 }
-function streamCacheDelete(matchUrl) {\n  // This worker owns the persisted JSON file; the running service reloads it by mtime.\n}\n\nfunction fixtureIdFromMatchUrl(value) {
+function fixtureIdFromMatchUrl(value) {
   try {
     const u = new URL(value);
     for (const key of ['m', 'match', 'fixture', 'id']) {
