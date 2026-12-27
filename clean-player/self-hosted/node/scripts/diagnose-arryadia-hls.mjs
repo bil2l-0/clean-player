@@ -120,9 +120,32 @@ async function inspectBrowserRequestContext() {
         waitUntil: 'domcontentloaded', timeout: 30000
       });
       console.log('OFFICIAL_ARRYADIA_EVENT opened=' + safeUrl(page.url()));
-      await new Promise(resolve => setTimeout(resolve, 15000));
+      await new Promise(resolve => setTimeout(resolve, 10000));
     } catch (error) {
       console.log('OFFICIAL_ARRYADIA_EVENT navigation=' + error.message);
+    }
+    try {
+      await page.goto('https://snrtnews.com/ar/live/bth-mbashr-athad-aml-tznyt-dd-alrja-alryady-164776', {
+        waitUntil: 'domcontentloaded', timeout: 30000
+      });
+      console.log('SNRTNEWS_MATCH_PAGE opened=' + safeUrl(page.url()));
+      const pageInfo = await page.evaluate(() => ({
+        title: document.title,
+        frames: [...document.querySelectorAll('iframe')].map(x => x.src || x.getAttribute('data-src')).filter(Boolean),
+        videos: [...document.querySelectorAll('video')].map(x => ({
+          src: x.currentSrc || x.src || '',
+          sources: [...x.querySelectorAll('source')].map(s => s.src || s.getAttribute('src'))
+        }))
+      }));
+      console.log('SNRTNEWS_PAGE_INFO ' + JSON.stringify({
+        title: pageInfo.title,
+        frames: pageInfo.frames.map(safe => { try { const u = new URL(safe); return u.origin + u.pathname; } catch { return '[invalid]'; }}),
+        videoCount: pageInfo.videos.length,
+        videoSources: pageInfo.videos.map(v => [v.src, ...v.sources].filter(Boolean).map(safe => { try { const u = new URL(safe); return u.origin + u.pathname; } catch { return '[invalid]'; }}))
+      }));
+      await new Promise(resolve => setTimeout(resolve, 10000));
+    } catch (error) {
+      console.log('SNRTNEWS_MATCH_PAGE navigation=' + error.message);
     }
   } catch (error) {
     console.log('BROWSER_INSPECTION failed: ' + error.message);
