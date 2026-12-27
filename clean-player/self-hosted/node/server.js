@@ -644,6 +644,37 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, JSON.stringify({ ok: true, count: matches.length, matches }), 'application/json; charset=utf-8');
     }
 
+    if (u.pathname === '/api/bot/remove-matches' && req.method === 'POST') {
+      if (!botAuthorized(req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorized' }), 'application/json');
+      const body = await readJsonBody(req);
+      const ids = [...new Set((Array.isArray(body.matchIds) ? body.matchIds : [])
+        .map(value => String(value || '').trim().toLowerCase())
+        .filter(value => /^m-\\d+$/.test(value)))];
+      if (!ids.length) return send(res, 200, JSON.stringify({ ok: true, removed: 0, message: 'No valid fixture IDs supplied.' }), 'application/json');
+
+      const idSet = new Set(ids);
+      const streamsFile = path.join(__dirname, 'data', 'streams.json');
+      let savedStreams = {};
+      try { savedStreams = JSON.parse(fs.readFileSync(streamsFile, 'utf8')); } catch {}
+      let removed = 0;
+      for (const matchUrl of Object.keys(savedStreams)) {
+        const fixtureId = fixtureIdFromUrl(matchUrl);
+        if (fixtureId && idSet.has(('m-' + fixtureId).toLowerCase())) {
+          delete savedStreams[matchUrl];
+          removed++;
+        }
+      }
+      fs.mkdirSync(path.dirname(streamsFile), { recursive: true });
+      fs.writeFileSync(streamsFile, JSON.stringify(savedStreams, null, 2) + '\\n');
+      streamCache.clear();
+      savedStreamsMtime = 0;
+      loadSavedStreams();
+      matchesCache.clear();
+
+      console.log('SirTV-removed fixtures purged from Clean Player:', ids.join(', '), 'saved streams:', removed);
+      return send(res, 200, JSON.stringify({ ok: true, removed, matchIds: ids }), 'application/json');
+    }
+
     if (u.pathname === '/api/bot/save-stream' && req.method === 'POST') {
       if (!botAuthorized(req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorized' }), 'application/json');
       const body = await readJsonBody(req);
