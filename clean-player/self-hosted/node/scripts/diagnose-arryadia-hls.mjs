@@ -9,7 +9,8 @@ const baseUrl = (process.env.CLEAN_PLAYER_URL || 'https://clean-player.enzonic.d
 const fixtureId = '4922883';
 const matchEntry = Object.entries(JSON.parse(fs.readFileSync(streamsPath, 'utf8')))
   .find(([matchUrl, item]) => new URL(matchUrl).searchParams.get('m') === fixtureId &&
-    item?.streamUrl?.includes('cdn.live.easybroadcast.io'));
+    (item?.streamUrl?.includes('cdn.live.easybroadcast.io') ||
+      item?.streamUrl?.startsWith('https://snrt.player.easybroadcast.io/events/73_arryadia_')));
 
 function safeUrl(value) {
   try {
@@ -64,7 +65,7 @@ function firstPlaylistUri(body) {
 }
 
 if (!matchEntry) {
-  console.log('No saved EasyBroadcast stream found for fixture ' + fixtureId);
+  console.log('No saved Arryadia source found for fixture ' + fixtureId);
   process.exit(2);
 }
 
@@ -157,48 +158,54 @@ async function inspectBrowserRequestContext() {
     if (browser) await browser.close().catch(() => {});
   }
 }
-const expires = Number(new URL(sourceUrl).searchParams.get('expires'));
+const sourceHost = new URL(sourceUrl).hostname.toLowerCase();
 console.log('Fixture=' + fixtureId + ' savedAt=' + new Date(item.at).toISOString() +
-  ' source=' + safeUrl(sourceUrl) +
-  ' expiresAt=' + (expires ? new Date(expires * 1000).toISOString() : 'unknown') +
-  ' secondsLeft=' + (expires ? Math.floor(expires - Date.now() / 1000) : 'unknown'));
+  ' source=' + safeUrl(sourceUrl));
 
-const upstream = await getText('SIRTV_ACTUAL_REFERER', sourceUrl, {
-  'User-Agent': 'Mozilla/5.0',
-  'Referer': 'https://snrt.player.easybroadcast.io/',
-  'Accept': '*/*'
-});
-
-const proxyUrl = baseUrl + '/api/live.m3u8?u=' + encodeURIComponent(sourceUrl);
-const proxied = await getText('CLEAN_PLAYER_PROXY', proxyUrl, {
-  'User-Agent': 'Mozilla/5.0',
-  'Accept': 'application/vnd.apple.mpegurl,*/*'
-});
-
-if (proxied?.isPlaylist) {
-  const child = firstPlaylistUri(proxied.body);
-  if (child) {
-    const childUrl = new URL(child, baseUrl).href;
-    const media = await getText('PROXY_CHILD_PLAYLIST_OR_SEGMENT', childUrl, {
-      'User-Agent': 'Mozilla/5.0',
-      'Accept': '*/*'
+if (sourceHost === 'snrt.player.easybroadcast.io') {
+  const official = await getText('OFFICIAL_SNRT_EVENT_PAGE', sourceUrl, {
+    'User-Agent': 'Mozilla/5.0',
+    'Accept': 'text/html,application/xhtml+xml'
+  });
+  await inspectBrowserRequestContext();
+  let browser;
+  try {
+    browser = await puppeteer.launch({
+      headless: true,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
     });
-    if (media?.isPlaylist) {
-      const segment = firstPlaylistUri(media.body);
-      if (segment) {
-        await getText('PROXY_FIRST_MEDIA_SEGMENT', new URL(segment, childUrl).href, {
-          'User-Agent': 'Mozilla/5.0',
-          'Accept': '*/*'
-        });
-      }
-    }
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><html><body><iframe id="player" style="width:100%;height:100vh;border:0" src="' + sourceUrl + '"></iframe></body></html>');
+    await new Promise(resolve => setTimeout(resolve, 8000));
+    const embedded = page.frames().some(frame => frame.url().startsWith(sourceUrl));
+    console.log('OFFICIAL_PLAYER_IFRAME loaded=' + embedded);
+  } catch (error) {
+    console.log('OFFICIAL_PLAYER_IFRAME failed: ' + error.message);
+  } finally {
+    if (browser) await browser.close().catch(() => {});
   }
-}
-
-await inspectBrowserRequestContext();
-
-if (upstream?.isPlaylist && proxied?.isPlaylist) {
-  console.log('DIAGNOSIS: both the SirTV source manifest and Clean Player proxy returned HLS playlists.');
+  if (official?.response.ok) {
+    console.log('DIAGNOSIS: Clean Player can use the stable official Arryadia event page; actual CDN delivery still depends on the viewer network.');
+  } else {
+    console.log('DIAGNOSIS: the official Arryadia event page did not return successfully in this runner.');
+  }
 } else {
-  console.log('DIAGNOSIS: inspect the status above; the first failed stage identifies where playback stops.');
+  const expires = Number(new URL(sourceUrl).searchParams.get('expires'));
+  console.log('HLS expiresAt=' + (expires ? new Date(expires * 1000).toISOString() : 'unknown') +
+    ' secondsLeft=' + (expires ? Math.floor(expires - Date.now() / 1000) : 'unknown'));
+  const upstream = await getText('SIRTV_ACTUAL_REFERER', sourceUrl, {
+    'User-Agent': 'Mozilla/5.0',
+    'Referer': 'https://snrt.player.easybroadcast.io/',
+    'Accept': '*/*'
+  });
+  const proxyUrl = baseUrl + '/api/live.m3u8?u=' + encodeURIComponent(sourceUrl);
+  const proxied = await getText('CLEAN_PLAYER_PROXY', proxyUrl, {
+    'User-Agent': 'Mozilla/5.0',
+    'Accept': 'application/vnd.apple.mpegurl,*/*'
+  });
+  if (upstream?.isPlaylist && proxied?.isPlaylist) {
+    console.log('DIAGNOSIS: both the SirTV source manifest and Clean Player proxy returned HLS playlists.');
+  } else {
+    console.log('DIAGNOSIS: inspect the source and proxy statuses above.');
+  }
 }
