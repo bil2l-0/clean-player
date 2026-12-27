@@ -163,6 +163,19 @@ console.log('Fixture=' + fixtureId + ' savedAt=' + new Date(item.at).toISOString
   ' source=' + safeUrl(sourceUrl));
 
 try {
+  const homeResponse = await fetch(baseUrl + '/', {
+    headers: { 'Accept': 'text/html' },
+    signal: AbortSignal.timeout(20000)
+  });
+  const homeHtml = await homeResponse.text();
+  console.log('CLEAN_PLAYER_HOME status=' + homeResponse.status +
+    ' hasOfficialArryadiaIframe=' + homeHtml.includes('id="officialFrame"') +
+    ' hasOfficialEventResolver=' + homeHtml.includes('function officialEventUrl'));
+} catch (error) {
+  console.log('CLEAN_PLAYER_HOME request failed: ' + error.message);
+}
+
+try {
   const apiResponse = await fetch(baseUrl + '/api/stream?url=' + encodeURIComponent(matchUrl), {
     headers: { 'Accept': 'application/json' },
     signal: AbortSignal.timeout(20000)
