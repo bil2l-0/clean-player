@@ -42,6 +42,14 @@ header p{font-size:11.5px;color:var(--dim);margin-top:2px}
   border:1px solid var(--line);box-shadow:0 24px 60px -18px rgba(0,0,0,.9),0 0 0 1px rgba(255,255,255,.02) inset;
   aspect-ratio:16/9;width:100%}
 #vid{width:100%;height:100%;display:block;background:#000;object-fit:contain}
+.official-frame{position:absolute;inset:0;z-index:2;width:100%;height:100%;display:none;border:0;background:#000}
+.stage.official-mode .official-frame{display:block}
+.stage.official-mode #vid,
+.stage.official-mode .brand-mask,
+.stage.official-mode .overlay,
+.stage.official-mode .badge,
+.stage.official-mode .player-controls{display:none!important}
+.stage.official-mode::after{box-shadow:none}
 .stage::after{content:'';position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 90px rgba(0,0,0,.55);border-radius:18px}
 
 /* FootLive overlay: masks the original in-stream channel watermark */
@@ -204,6 +212,9 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
     <div class="player-shell-head"><strong id="playerTitle">Player</strong><span>Choose a match from the schedule or enter a stream link</span></div>
     <div class="stage no-source">
       <div class="badge off" id="liveBadge"><i></i> LIVE</div>
+      <iframe id="officialFrame" class="official-frame" title="Official SNRT Arryadia player"
+        allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+        allowfullscreen referrerpolicy="strict-origin-when-cross-origin" src="about:blank"></iframe>
       <video id="vid" playsinline webkit-playsinline preload="auto"></video>
       <div class="brand-mask" aria-hidden="true"><img src="/assets/footlive-logo.png" alt=""></div>
       <div class="overlay" id="ov">
@@ -251,6 +262,7 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
 <script>
 (function(){
   const vid=document.getElementById('vid'), ov=document.getElementById('ov'),
+        officialFrame=document.getElementById('officialFrame'),
         spin=document.getElementById('spin'), bigplay=document.getElementById('bigplay'),
         statusTxt=document.getElementById('statusTxt'), urlIn=document.getElementById('urlIn'),
         goBtn=document.getElementById('goBtn'), stage=document.querySelector('.stage'),
@@ -471,9 +483,59 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
     if(hls){ try{hls.destroy();}catch(e){} hls=null; }
   }
 
+  // Arryadia uses EasyBroadcast. Open its official player in the visitor's
+  // browser instead of proxying its short-lived, region-sensitive HLS URL.
+  function officialEventUrl(raw){
+    try{
+      const u=new URL(String(raw||'').trim());
+      if(u.protocol!=='https:') return '';
+      if(u.hostname.toLowerCase()==='snrt.player.easybroadcast.io' &&
+         /^\\/events\\/73_arryadia_[a-z0-9_-]+\\/?$/i.test(u.pathname)){
+        return u.origin+u.pathname;
+      }
+      if(u.hostname.toLowerCase()==='cdn.live.easybroadcast.io'){
+        const pathAndTokenPath=u.pathname+' '+(u.searchParams.get('token_path')||'');
+        const match=pathAndTokenPath.match(/\\/abr_corp\\/(73_arryadia_[a-z0-9_-]+)/i);
+        if(match) return 'https://snrt.player.easybroadcast.io/events/'+match[1];
+      }
+    }catch(_){}
+    return '';
+  }
+
+  function deactivateOfficialPlayer(){
+    if(stage.classList.contains('official-mode')){
+      stage.classList.remove('official-mode');
+      officialFrame.src='about:blank';
+    }
+    qualitySelect.disabled=false;
+  }
+
+  function activateOfficialPlayer(raw){
+    const officialUrl=officialEventUrl(raw);
+    if(!officialUrl) return false;
+    destroy();
+    try{
+      vid.pause();
+      vid.removeAttribute('src');
+      vid.load();
+    }catch(_){}
+    currentSource=String(raw||'').trim();
+    stage.classList.remove('no-source');
+    stage.classList.add('official-mode');
+    liveBadge.classList.add('off');
+    errBox.classList.remove('show');
+    qualitySelect.innerHTML='<option value="">Official player controls</option>';
+    qualitySelect.disabled=true;
+    if(officialFrame.src!==officialUrl) officialFrame.src=officialUrl;
+    hideOv();
+    return true;
+  }
+
   function load(raw){
     let src=(raw||'').trim();
     if(!src){ return; }
+    if(activateOfficialPlayer(src)) return;
+    deactivateOfficialPlayer();
     errBox.classList.remove('show');
     destroy();
     liveBadge.classList.add('off');
@@ -603,6 +665,11 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
   }
   async function loadQualities(src){
     const requestId=++qualityRequest;
+    if(officialEventUrl(src)){
+      qualitySelect.innerHTML='<option value="">Official player controls</option>';
+      qualitySelect.disabled=true;
+      return;
+    }
     qualitySelect.innerHTML='<option value="">Auto</option>';
     qualitySelect.disabled=false;
     try{
