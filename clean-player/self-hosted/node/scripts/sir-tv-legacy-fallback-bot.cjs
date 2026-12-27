@@ -385,7 +385,13 @@ async function main() {
   if (todayVerified && tomorrowVerified) {
     const activeMatches = [...today, ...tomorrow];
     const activeUrls = new Set(activeMatches.map(match => match.matchUrl).filter(Boolean));
-    const activeIds = new Set(activeMatches.map(match => String(match.id || '').toLowerCase()).filter(id => /^m-\d+$/.test(id)));
+    // The server cleanup endpoint compares these IDs with the numeric fixture ID
+    // embedded in each SirTV match URL (for example ?m=4922887), not the site's
+    // internal card ID (for example m-29013). Always derive the cleanup IDs from
+    // matchUrl so a valid active fixture is never deleted by an ID mismatch.
+    const activeIds = new Set(activeMatches
+      .map(match => fixtureIdFromMatchUrl(match.matchUrl))
+      .filter(Boolean));
     let removed = 0;
     for (const matchUrl of Object.keys(savedStreams)) {
       const fixtureId = fixtureIdFromMatchUrl(matchUrl);
