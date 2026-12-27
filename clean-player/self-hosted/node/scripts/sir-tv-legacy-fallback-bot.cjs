@@ -97,6 +97,14 @@ function isOfficialArryadiaEvent(value, base) {
   } catch { return false; }
 }
 
+function officialArryadiaEventFromApi(value, base) {
+  try {
+    const u = new URL(value, base);
+    if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'snrt.player.easybroadcast.io') return null;
+    const match = u.pathname.match(/^\\/api\\/events\\/(73_arryadia_[a-z0-9_-]+)\\/?$/i);
+    return match ? 'https://snrt.player.easybroadcast.io/events/' + match[1] : null;
+  } catch { return null; }
+}
 function officialArryadiaEventFromHls(value, base) {
   if (isOfficialArryadiaEvent(value, base)) {
     const u = new URL(value, base);
@@ -228,11 +236,28 @@ async function scrapeKnownHardPage(browser, hardUrl) {
   let detectedHls = null;
   let detectedOfficialEvent = null;
   const capture = value => {
+    const apiEvent = officialArryadiaEventFromApi(value, hardUrl);
+    if (apiEvent) detectedOfficialEvent = apiEvent;
     if (isOfficialArryadiaEvent(value, hardUrl)) detectedOfficialEvent = officialArryadiaEventFromHls(value, hardUrl);
     if (isDirectHls(value, hardUrl)) detectedHls = value;
   };
   page.on('request', r => capture(r.url()));
-  page.on('response', r => capture(r.url()));
+  page.on('response', async r => {
+    capture(r.url());
+    // EasyBroadcast's official player resolves the event through /api/events/{id};
+    // the media URL may only appear inside that JSON response, not in a request URL.
+    if (officialArryadiaEventFromApi(r.url(), hardUrl)) {
+      try {
+        const body = await r.text();
+        const match = body.match(/73_arryadia_[a-z0-9_-]+/i);
+        if (match) detectedOfficialEvent = 'https://snrt.player.easybroadcast.io/events/' + match[0];
+        const json = JSON.parse(body);
+        const stream = json && (json.stream || json.url || json.src);
+        const event = stream && officialArryadiaEventFromHls(stream, hardUrl);
+        if (event) detectedOfficialEvent = event;
+      } catch {}
+    }
+  });
   try {
     await page.goto(hardUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
     for (let i = 0; i < 12 && !detectedHls && !detectedOfficialEvent; i++) await sleep(1000);
@@ -248,11 +273,26 @@ async function scrapeOne(browser, match) {
   let detectedOfficialEvent=null;
   const captureStreamUrl=value=>{
     if(isHard(value,page.url()))detected=value;
+    const apiEvent = officialArryadiaEventFromApi(value, page.url());
+    if(apiEvent)detectedOfficialEvent=apiEvent;
     if(isOfficialArryadiaEvent(value,page.url()))detectedOfficialEvent=officialArryadiaEventFromHls(value,page.url());
     if(isDirectHls(value,page.url()))detectedHls=value;
   };
   page.on('request',r=>captureStreamUrl(r.url()));
-  page.on('response',r=>captureStreamUrl(r.url()));
+  page.on('response',async r=>{
+    captureStreamUrl(r.url());
+    if(officialArryadiaEventFromApi(r.url(),page.url())){
+      try{
+        const body=await r.text();
+        const match=body.match(/73_arryadia_[a-z0-9_-]+/i);
+        if(match)detectedOfficialEvent='https://snrt.player.easybroadcast.io/events/'+match[0];
+        const json=JSON.parse(body);
+        const stream=json&&(json.stream||json.url||json.src);
+        const event=stream&&officialArryadiaEventFromHls(stream,page.url());
+        if(event)detectedOfficialEvent=event;
+      }catch{}
+    }
+  });
   try {
     for(const listUrl of LISTS){
       try {
