@@ -66,22 +66,44 @@ function isPlayer(value, base) {
       /^\d+$/.test(u.searchParams.get('match') || '') && Boolean(u.searchParams.get('key'));
   } catch { return false; }
 }
-function isDirectHls(value, base) {
+function arryadiaEventIdFromHls(value, base) {
   try {
     const u = new URL(value, base);
-    return u.protocol === 'https:' && u.hostname.toLowerCase() === 'cdn.live.easybroadcast.io' &&
-      /^\/abr_corp\/[a-z0-9_-]+\/[^/]+\.m3u8$/i.test(u.pathname) &&
-      Boolean(u.searchParams.get('token'));
+    if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'cdn.live.easybroadcast.io' ||
+        !/\.m3u8$/i.test(u.pathname)) return null;
+
+    // EasyBroadcast may put the event ID in the path or in the encoded token_path.
+    const candidates = [u.pathname, u.searchParams.get('token_path') || ''];
+    for (const candidate of candidates) {
+      let decoded = candidate;
+      try { decoded = decodeURIComponent(candidate); } catch {}
+      const match = decoded.match(/(?:^|\/)(73_arryadia_[a-z0-9_-]+)(?=\/|$)/i);
+      if (match) return match[1];
+    }
+    return null;
+  } catch { return null; }
+}
+
+function isDirectHls(value, base) {
+  return Boolean(arryadiaEventIdFromHls(value, base));
+}
+
+function isOfficialArryadiaEvent(value, base) {
+  try {
+    const u = new URL(value, base);
+    return u.protocol === 'https:' &&
+      u.hostname.toLowerCase() === 'snrt.player.easybroadcast.io' &&
+      /^\/events\/73_arryadia_[a-z0-9_-]+\/?$/i.test(u.pathname);
   } catch { return false; }
 }
 
-function officialArryadiaEventFromHls(value) {
-  try {
-    const u = new URL(value);
-    if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'cdn.live.easybroadcast.io') return null;
-    const match = u.pathname.match(/^\/abr_corp\/(73_arryadia_[a-z0-9_-]+)\/[^/]+\.m3u8$/i);
-    return match ? 'https://snrt.player.easybroadcast.io/events/' + match[1] : null;
-  } catch { return null; }
+function officialArryadiaEventFromHls(value, base) {
+  if (isOfficialArryadiaEvent(value, base)) {
+    const u = new URL(value, base);
+    return u.origin + u.pathname.replace(/\/$/, '');
+  }
+  const eventId = arryadiaEventIdFromHls(value, base);
+  return eventId ? 'https://snrt.player.easybroadcast.io/events/' + eventId : null;
 }
 function isHard(value, base) {
   try {
@@ -204,12 +226,17 @@ async function scrapeKnownHardPage(browser, hardUrl) {
   await page.setUserAgent(UA);
   page.setDefaultNavigationTimeout(30000);
   let detectedHls = null;
-  page.on('request', r => { if (isDirectHls(r.url(), hardUrl)) detectedHls = r.url(); });
-  page.on('response', r => { if (isDirectHls(r.url(), hardUrl)) detectedHls = r.url(); });
+  let detectedOfficialEvent = null;
+  const capture = value => {
+    if (isOfficialArryadiaEvent(value, hardUrl)) detectedOfficialEvent = officialArryadiaEventFromHls(value, hardUrl);
+    if (isDirectHls(value, hardUrl)) detectedHls = value;
+  };
+  page.on('request', r => capture(r.url()));
+  page.on('response', r => capture(r.url()));
   try {
     await page.goto(hardUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    for (let i = 0; i < 12 && !detectedHls; i++) await sleep(1000);
-    return detectedHls;
+    for (let i = 0; i < 12 && !detectedHls && !detectedOfficialEvent; i++) await sleep(1000);
+    return detectedOfficialEvent || officialArryadiaEventFromHls(detectedHls, hardUrl);
   } finally { await page.close().catch(() => {}); }
 }
 async function scrapeOne(browser, match) {
@@ -218,14 +245,14 @@ async function scrapeOne(browser, match) {
   page.setDefaultNavigationTimeout(30000);
   let detected=null;
   let detectedHls=null;
-  page.on('request',r=>{
-    if(isHard(r.url(),page.url()))detected=r.url();
-    if(isDirectHls(r.url(),page.url()))detectedHls=r.url();
-  });
-  page.on('response',r=>{
-    if(isHard(r.url(),page.url()))detected=r.url();
-    if(isDirectHls(r.url(),page.url()))detectedHls=r.url();
-  });
+  let detectedOfficialEvent=null;
+  const captureStreamUrl=value=>{
+    if(isHard(value,page.url()))detected=value;
+    if(isOfficialArryadiaEvent(value,page.url()))detectedOfficialEvent=officialArryadiaEventFromHls(value,page.url());
+    if(isDirectHls(value,page.url()))detectedHls=value;
+  };
+  page.on('request',r=>captureStreamUrl(r.url()));
+  page.on('response',r=>captureStreamUrl(r.url()));
   try {
     for(const listUrl of LISTS){
       try {
@@ -240,7 +267,11 @@ async function scrapeOne(browser, match) {
         if(!hard || !isHard(hard,page.url())) continue;
         await page.goto(new URL(hard,page.url()).href,{waitUntil:'domcontentloaded',timeout:30000});
         const player=await findPlayer(page);
-        if(detectedHls) return detectedHls;
+        if(detectedOfficialEvent) return detectedOfficialEvent;
+        if(detectedHls) {
+          const officialEvent = officialArryadiaEventFromHls(detectedHls, page.url());
+          if (officialEvent) return officialEvent;
+        }
         if(player) return player;
       } catch(e) { console.log('Legacy source attempt failed:',e.message); }
     }
@@ -248,30 +279,21 @@ async function scrapeOne(browser, match) {
   } finally { await page.close().catch(()=>{}); }
 }
 async function main() {
-  // Targeted recovery: re-extract the known Arryadia fixture directly from its
-  // SirTV hard page before relying on the public matches API.
-  const targetMatchUrl = 'https://siiiir.kora-live.app/?m=4922882&p=87350';
-  const targetHardUrl = 'https://n2.sirtv.info/hard/2908c7d4425d87350.html?match=4922882';
-  const browser = await puppeteer.launch({headless:true,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']});
-  try {
-    console.log('Direct Arryadia recovery: fixture 4922882');
-    const direct = await scrapeKnownHardPage(browser, targetHardUrl);
-    if (direct && isDirectHls(direct)) {
-      const officialEvent = officialArryadiaEventFromHls(direct);
-      if (officialEvent) {
-        saveLocalStream(targetMatchUrl, officialEvent);
-        console.log('Saved stable official Arryadia player URL (no expiring CDN token).');
-      } else {
-        console.log('Arryadia HLS was detected but no official event page could be derived.');
-      }
-    } else {
-      console.log('Direct Arryadia HLS was not detected; keeping existing stream entry.');
-    }
-  } finally { await browser.close(); }
+  // Arryadia normalization is generic: never bind the official player fix to one fixture ID.
   let today = [], tomorrow = [];
   try { today = await getPublicMatches('today'); } catch (e) { console.log('Today matches API unavailable:', e.message); }
   try { tomorrow = await getPublicMatches('tomorrow'); } catch (e) { console.log('Tomorrow matches API unavailable:', e.message); }
-  const savedStreams = loadSavedStreams();
+  let savedStreams = loadSavedStreams();
+  // Convert every cached signed Arryadia HLS URL to its stable official SNRT event page.
+  // This applies to every fixture and does not depend on a hard-coded match ID.
+  for (const [matchUrl, item] of Object.entries(savedStreams)) {
+    const officialEvent = officialArryadiaEventFromHls(item && item.streamUrl);
+    if (officialEvent && officialEvent !== item.streamUrl) {
+      saveLocalStream(matchUrl, officialEvent);
+      console.log('Normalized cached Arryadia source to official SNRT player:', matchUrl);
+    }
+  }
+  savedStreams = loadSavedStreams();
   const matches = [...today, ...tomorrow].filter(match => {
     if (!match.matchUrl || match.status === 'finished') return false;
     const saved = savedStreams[match.matchUrl];
@@ -286,9 +308,11 @@ async function main() {
     // expose a short-lived EasyBroadcast HLS playlist behind the legacy player.
     // This keeps working player URLs unchanged unless a direct HLS source is found.
     const activePlayerUrl = savedUrl || match.streamUrl || '';
+    const scheduleHasArryadiaHls = isDirectHls(match.streamUrl, match.matchUrl);
     const inspectLivePlayerForDirectHls =
       match.status === 'live' && isPlayer(activePlayerUrl, match.matchUrl);
-    return (!match.streamUrl && !saved) || refreshExpiringHls || inspectLivePlayerForDirectHls;
+    return (!match.streamUrl && !saved) || scheduleHasArryadiaHls ||
+      refreshExpiringHls || inspectLivePlayerForDirectHls;
   });
   console.log('Legacy fallback candidates:',matches.length);
   if(!matches.length) return;
@@ -297,16 +321,15 @@ async function main() {
     for(const match of matches){
       console.log('Legacy fallback:',match.home,'vs',match.away);
       try{
-        const streamUrl=await scrapeOne(fallbackBrowser,match);
+        const scheduleEvent = officialArryadiaEventFromHls(match.streamUrl, match.matchUrl);
+        const streamUrl = scheduleEvent || await scrapeOne(fallbackBrowser,match);
         if(!streamUrl){console.log('No legacy player found; next cycle will retry.');continue;}
-        if (!isDirectHls(streamUrl)) {
+        const savedStreamUrl = officialArryadiaEventFromHls(streamUrl, match.matchUrl) || streamUrl;
+        if (!isOfficialArryadiaEvent(savedStreamUrl) && !isDirectHls(streamUrl, match.matchUrl)) {
           const playerId=new URL(streamUrl).searchParams.get('match');
           const fixtureId=new URL(match.matchUrl).searchParams.get('match')||new URL(match.matchUrl).searchParams.get('m')||new URL(match.matchUrl).searchParams.get('fixture');
           if(fixtureId && playerId!==fixtureId){console.log('Rejected: fixture/player ID mismatch.');continue;}
         }
-        const savedStreamUrl = isDirectHls(streamUrl)
-          ? officialArryadiaEventFromHls(streamUrl)
-          : streamUrl;
         if (!savedStreamUrl) {
           console.log('Rejected direct HLS URL: no official Arryadia event page could be derived.');
           continue;
