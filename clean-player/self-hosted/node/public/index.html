@@ -490,12 +490,12 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
       const u=new URL(String(raw||'').trim());
       if(u.protocol!=='https:') return '';
       if(u.hostname.toLowerCase()==='snrt.player.easybroadcast.io' &&
-         /^\\/events\\/73_arryadia_[a-z0-9_-]+\\/?$/i.test(u.pathname)){
+         /^\/events\/73_arryadia_[a-z0-9_-]+\/?$/i.test(u.pathname)){
         return u.origin+u.pathname;
       }
       if(u.hostname.toLowerCase()==='cdn.live.easybroadcast.io'){
         const pathAndTokenPath=u.pathname+' '+(u.searchParams.get('token_path')||'');
-        const match=pathAndTokenPath.match(/\\/abr_corp\\/(73_arryadia_[a-z0-9_-]+)/i);
+        const match=pathAndTokenPath.match(/\/abr_corp\/(73_arryadia_[a-z0-9_-]+)/i);
         if(match) return 'https://snrt.player.easybroadcast.io/events/'+match[1];
       }
     }catch(_){}
