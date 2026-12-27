@@ -314,6 +314,14 @@ async function scrapeOne(browser, match) {
         if(!hard || !isHard(hard,page.url())) continue;
         await page.goto(new URL(hard,page.url()).href,{waitUntil:'domcontentloaded',timeout:30000});
         const player=await findPlayer(page);
+        // Arryadia's event API may finish after the iframe/player has loaded.
+        // Wait for every captured API response before falling back to a legacy SirTV URL.
+        if(pendingApiResponses.size) {
+          await Promise.race([
+            Promise.allSettled([...pendingApiResponses]),
+            sleep(5000)
+          ]);
+        }
         if(detectedOfficialEvent) return detectedOfficialEvent;
         if(detectedHls) {
           const officialEvent = officialArryadiaEventFromHls(detectedHls, page.url());
