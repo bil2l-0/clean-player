@@ -116,10 +116,14 @@ async function inspectBrowserRequestContext() {
       console.log('SIRTV_PAGE navigation=' + error.message);
     }
     try {
-      await page.goto('https://snrt.player.easybroadcast.io/events/73_arryadia_k2tgcj0', {
+      const eventResponse = await page.goto('https://snrt.player.easybroadcast.io/events/73_arryadia_k2tgcj0', {
         waitUntil: 'domcontentloaded', timeout: 30000
       });
-      console.log('OFFICIAL_ARRYADIA_EVENT opened=' + safeUrl(page.url()));
+      const eventHeaders = eventResponse?.headers() || {};
+      console.log('OFFICIAL_ARRYADIA_EVENT opened=' + safeUrl(page.url()) +
+        ' status=' + (eventResponse?.status() || 'unknown') +
+        ' xFrameOptions=' + (eventHeaders['x-frame-options'] || 'none') +
+        ' frameAncestors=' + ((eventHeaders['content-security-policy'] || '').match(/frame-ancestors[^;]*/i)?.[0] || 'none'));
       await new Promise(resolve => setTimeout(resolve, 10000));
     } catch (error) {
       console.log('OFFICIAL_ARRYADIA_EVENT navigation=' + error.message);
