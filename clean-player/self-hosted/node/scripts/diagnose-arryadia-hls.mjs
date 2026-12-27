@@ -6,11 +6,17 @@ import puppeteer from 'puppeteer';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const streamsPath = path.join(here, '..', 'data', 'streams.json');
 const baseUrl = (process.env.CLEAN_PLAYER_URL || 'https://clean-player.enzonic.dev').replace(/\/+$/, '');
-const fixtureId = '4922883';
 const matchEntry = Object.entries(JSON.parse(fs.readFileSync(streamsPath, 'utf8')))
-  .find(([matchUrl, item]) => new URL(matchUrl).searchParams.get('m') === fixtureId &&
-    (item?.streamUrl?.includes('cdn.live.easybroadcast.io') ||
-      item?.streamUrl?.startsWith('https://snrt.player.easybroadcast.io/events/73_arryadia_')));
+  .find(([matchUrl, item]) => {
+    try {
+      const host = new URL(item?.streamUrl || '').hostname.toLowerCase();
+      return host === 'cdn.live.easybroadcast.io' ||
+        (host === 'snrt.player.easybroadcast.io' && /^\\/events\\/73_arryadia_/i.test(new URL(item.streamUrl).pathname));
+    } catch { return false; }
+  });
+const fixtureId = matchEntry
+  ? (new URL(matchEntry[0]).searchParams.get('m') || new URL(matchEntry[0]).searchParams.get('match') || 'unknown')
+  : null;
 
 function safeUrl(value) {
   try {
@@ -65,8 +71,8 @@ function firstPlaylistUri(body) {
 }
 
 if (!matchEntry) {
-  console.log('No saved Arryadia source found for fixture ' + fixtureId);
-  process.exit(2);
+  console.log('No saved Arryadia source exists yet; skipping playback diagnostics until a Botola/Arryadia fixture is discovered.');
+  process.exit(0);
 }
 
 const [matchUrl, item] = matchEntry;
