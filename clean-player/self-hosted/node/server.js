@@ -766,7 +766,7 @@ const server = http.createServer(async (req, res) => {
         const upstream = await fetch(external, {
           redirect: 'follow',
           signal: AbortSignal.timeout(20000),
-          headers: { 'User-Agent': UA, 'Referer': 'https://n2.sirtv.info/', 'Origin': 'https://n2.sirtv.info', 'Accept': '*/*' }
+          headers: { 'User-Agent': UA, 'Referer': 'https://snrt.player.easybroadcast.io/', 'Accept': '*/*' }
         });
         if (!upstream.ok) return send(res, upstream.status, '# upstream HLS HTTP ' + upstream.status, 'application/vnd.apple.mpegurl');
         const finalUrl = validateExternalHlsUrl(upstream.url);
