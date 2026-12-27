@@ -523,6 +523,21 @@ function scheduleStreamDiscovery(matchUrl) {
   discoverStream(matchUrl).catch(() => {}).finally(() => streamDiscoveryInFlight.delete(matchUrl));
 }
 
+// Bot endpoints should keep working when only one SirTV day page is unavailable.
+async function getAvailableBotMatches() {
+  const results = await Promise.all(['today', 'tomorrow'].map(async day => {
+    try {
+      return await getMatches(day);
+    } catch (error) {
+      console.warn('Bot match list unavailable for ' + day + ':', error.message);
+      return null;
+    }
+  }));
+  return results.flatMap(result =>
+    result && Array.isArray(result.matches) ? result.matches : []
+  );
+}
+
 loadSavedStreams();
 
 const server = http.createServer(async (req, res) => {
@@ -548,8 +563,8 @@ const server = http.createServer(async (req, res) => {
 
     if (u.pathname === '/api/bot/stream-candidates' && req.method === 'GET') {
       if (!botAuthorized(req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorized' }), 'application/json');
-      const [today, tomorrow] = await Promise.all([getMatches('today'), getMatches('tomorrow')]);
-      const matches = [...today.matches, ...tomorrow.matches]
+      const allMatches = await getAvailableBotMatches();
+      const matches = allMatches
         .filter(match => match.matchUrl && !match.streamUrl && match.status !== 'finished')
         .map(match => ({
           id: match.id, home: match.home, away: match.away,
@@ -561,8 +576,8 @@ const server = http.createServer(async (req, res) => {
 
     if (u.pathname === '/api/bot/ready-streams' && req.method === 'GET') {
       if (!botAuthorized(req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorized' }), 'application/json');
-      const [today, tomorrow] = await Promise.all([getMatches('today'), getMatches('tomorrow')]);
-      const matches = [...today.matches, ...tomorrow.matches]
+      const allMatches = await getAvailableBotMatches();
+      const matches = allMatches
         .filter(match => match.streamUrl && match.status !== 'finished' && /^m-\d+$/i.test(match.id || ''))
         .map(match => ({
           id: match.id,
