@@ -14,7 +14,7 @@ permissions:
 jobs:
   diagnose:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -23,6 +23,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+
+      - name: Install Puppeteer
+        working-directory: clean-player/self-hosted/node
+        run: npm install --no-save puppeteer@26
+
+      - name: Install Chrome
+        working-directory: clean-player/self-hosted/node
+        run: npx puppeteer browsers install chrome
 
       - name: Test SirTV source and Clean Player HLS proxy
         env:
