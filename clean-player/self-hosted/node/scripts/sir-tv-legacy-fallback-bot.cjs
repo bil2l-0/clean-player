@@ -268,16 +268,13 @@ async function main() {
       const expires = Number(u.searchParams.get('expires')) * 1000;
       refreshExpiringHls = isDirectHls(savedUrl) && Number.isFinite(expires) && expires > 0 && expires < Date.now() + 15 * 60 * 1000;
     } catch {}
-    const fixtureId = (() => {
-      try {
-        const u = new URL(match.matchUrl);
-        return u.searchParams.get('match') || u.searchParams.get('m') || u.searchParams.get('fixture') || '';
-      } catch { return ''; }
-    })();
-    // This fixture already has a legacy playerv5 URL, but that player does not
-    // expose the EasyBroadcast HLS source to Clean Player. Re-scrape it directly.
-    const replaceLegacyPlayerForArryadia = fixtureId === '4922882' && isPlayer(savedUrl, match.matchUrl);
-    return (!match.streamUrl && !saved) || refreshExpiringHls || replaceLegacyPlayerForArryadia;
+    // Re-check every currently live SirTV player URL. Some Arryadia fixtures
+    // expose a short-lived EasyBroadcast HLS playlist behind the legacy player.
+    // This keeps working player URLs unchanged unless a direct HLS source is found.
+    const activePlayerUrl = savedUrl || match.streamUrl || '';
+    const inspectLivePlayerForDirectHls =
+      match.status === 'live' && isPlayer(activePlayerUrl, match.matchUrl);
+    return (!match.streamUrl && !saved) || refreshExpiringHls || inspectLivePlayerForDirectHls;
   });
   console.log('Legacy fallback candidates:',matches.length);
   if(!matches.length) return;
