@@ -101,7 +101,7 @@ function officialArryadiaEventFromApi(value, base) {
   try {
     const u = new URL(value, base);
     if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'snrt.player.easybroadcast.io') return null;
-    const match = u.pathname.match(/^\\/api\\/events\\/(73_arryadia_[a-z0-9_-]+)\\/?$/i);
+    const match = u.pathname.match(/^\/api\/events\/(73_arryadia_[a-z0-9_-]+)\/?$/i);
     return match ? 'https://snrt.player.easybroadcast.io/events/' + match[1] : null;
   } catch { return null; }
 }
