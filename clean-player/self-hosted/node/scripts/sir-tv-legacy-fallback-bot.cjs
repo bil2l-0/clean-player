@@ -278,12 +278,51 @@ async function scrapeOne(browser, match) {
     return null;
   } finally { await page.close().catch(()=>{}); }
 }
+function streamCacheDelete(matchUrl) {\n  // This worker owns the persisted JSON file; the running service reloads it by mtime.\n}\n\nfunction fixtureIdFromMatchUrl(value) {
+  try {
+    const u = new URL(value);
+    for (const key of ['m', 'match', 'fixture', 'id']) {
+      const id = u.searchParams.get(key);
+      if (id && /^\\d+$/.test(id)) return 'm-' + id;
+    }
+    const pathMatch = u.pathname.match(/(?:^|\\/)m-(\\d+)(?:\\/|$)/i);
+    return pathMatch ? 'm-' + pathMatch[1] : null;
+  } catch { return null; }
+}
+
 async function main() {
   // Arryadia normalization is generic: never bind the official player fix to one fixture ID.
   let today = [], tomorrow = [];
-  try { today = await getPublicMatches('today'); } catch (e) { console.log('Today matches API unavailable:', e.message); }
-  try { tomorrow = await getPublicMatches('tomorrow'); } catch (e) { console.log('Tomorrow matches API unavailable:', e.message); }
+  let todayVerified = false, tomorrowVerified = false;
+  try { today = await getPublicMatches('today'); todayVerified = true; } catch (e) { console.log('Today matches API unavailable:', e.message); }
+  try { tomorrow = await getPublicMatches('tomorrow'); tomorrowVerified = true; } catch (e) { console.log('Tomorrow matches API unavailable:', e.message); }
   let savedStreams = loadSavedStreams();
+
+  // SirTV is the source of truth for Clean Player's today/tomorrow match table.
+  // Only prune cached stream records after BOTH source schedules were fetched
+  // successfully; never interpret an outage or malformed response as deletions.
+  if (todayVerified && tomorrowVerified) {
+    const activeMatches = [...today, ...tomorrow];
+    const activeUrls = new Set(activeMatches.map(match => match.matchUrl).filter(Boolean));
+    const activeIds = new Set(activeMatches.map(match => String(match.id || '').toLowerCase()).filter(id => /^m-\\d+$/.test(id)));
+    let removed = 0;
+    for (const matchUrl of Object.keys(savedStreams)) {
+      const fixtureId = fixtureIdFromMatchUrl(matchUrl);
+      if (activeUrls.has(matchUrl) || (fixtureId && activeIds.has(fixtureId.toLowerCase()))) continue;
+      delete savedStreams[matchUrl];
+      streamCacheDelete(matchUrl);
+      removed++;
+    }
+    if (removed) {
+      fs.mkdirSync(path.dirname(STREAMS_FILE), { recursive: true });
+      fs.writeFileSync(STREAMS_FILE, JSON.stringify(savedStreams, null, 2) + '\\n');
+      console.log('Removed SirTV-deleted fixtures from Clean Player saved stream table:', removed);
+    } else {
+      console.log('Clean Player saved streams are synchronized with SirTV today/tomorrow schedules.');
+    }
+  } else {
+    console.log('Skipped Clean Player stream cleanup because at least one SirTV schedule could not be verified.');
+  }
   // Convert every cached signed Arryadia HLS URL to its stable official SNRT event page.
   // This applies to every fixture and does not depend on a hard-coded match ID.
   for (const [matchUrl, item] of Object.entries(savedStreams)) {
