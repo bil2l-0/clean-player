@@ -81,15 +81,20 @@ async function inspectBrowserRequestContext() {
     const page = await browser.newPage();
     await page.setUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
     const seen = new Set();
+    const monitoredHosts = new Set([
+      'cdn.live.easybroadcast.io',
+      'token.easybroadcast.io',
+      'libs.easybroadcast.io'
+    ]);
     page.on('request', request => {
       try {
         const u = new URL(request.url());
-        if (u.hostname !== 'cdn.live.easybroadcast.io') return;
+        if (!monitoredHosts.has(u.hostname)) return;
         const h = request.headers();
-        const key = u.pathname + '|' + (h.referer || '') + '|' + (h.origin || '');
+        const key = u.hostname + u.pathname + '|' + (h.referer || '') + '|' + (h.origin || '');
         if (seen.has(key)) return;
         seen.add(key);
-        console.log('BROWSER_CDN_REQUEST path=' + u.pathname +
+        console.log('BROWSER_REQUEST host=' + u.hostname + ' path=' + u.pathname +
           ' referer=' + (h.referer ? safeUrl(h.referer) : 'none') +
           ' origin=' + (h.origin || 'none'));
       } catch {}
@@ -97,18 +102,27 @@ async function inspectBrowserRequestContext() {
     page.on('response', response => {
       try {
         const u = new URL(response.url());
-        if (u.hostname !== 'cdn.live.easybroadcast.io') return;
-        console.log('BROWSER_CDN_RESPONSE status=' + response.status() +
+        if (!monitoredHosts.has(u.hostname)) return;
+        console.log('BROWSER_RESPONSE status=' + response.status() +
           ' type=' + (response.headers()['content-type'] || 'unknown') +
-          ' path=' + u.pathname);
+          ' host=' + u.hostname + ' path=' + u.pathname);
       } catch {}
     });
     try {
       await page.goto(matchUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
       console.log('SIRTV_PAGE opened=' + safeUrl(page.url()));
-      await new Promise(resolve => setTimeout(resolve, 12000));
+      await new Promise(resolve => setTimeout(resolve, 10000));
     } catch (error) {
       console.log('SIRTV_PAGE navigation=' + error.message);
+    }
+    try {
+      await page.goto('https://snrt.player.easybroadcast.io/events/73_arryadia_k2tgcj0', {
+        waitUntil: 'domcontentloaded', timeout: 30000
+      });
+      console.log('OFFICIAL_ARRYADIA_EVENT opened=' + safeUrl(page.url()));
+      await new Promise(resolve => setTimeout(resolve, 15000));
+    } catch (error) {
+      console.log('OFFICIAL_ARRYADIA_EVENT navigation=' + error.message);
     }
   } catch (error) {
     console.log('BROWSER_INSPECTION failed: ' + error.message);
