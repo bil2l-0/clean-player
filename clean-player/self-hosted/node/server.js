@@ -63,9 +63,23 @@ function validateExternalHlsUrl(raw) {
   }
   return parsed.toString();
 }
+function validateOfficialArryadiaEventUrl(raw) {
+  let parsed;
+  try { parsed = new URL(raw); } catch { throw new Error('رابط مشغّل SNRT غير صالح'); }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.hostname.toLowerCase() !== 'snrt.player.easybroadcast.io' ||
+    !/^\\/events\\/73_arryadia_[a-z0-9_-]+\\/?$/i.test(parsed.pathname) ||
+    parsed.search
+  ) {
+    throw new Error('رابط مشغّل SNRT غير مسموح');
+  }
+  return parsed.origin + parsed.pathname.replace(/\\/$/, '');
+}
 function validateStreamUrl(raw) {
   try { return validatePlayerUrl(raw); } catch {}
-  return validateExternalHlsUrl(raw);
+  try { return validateExternalHlsUrl(raw); } catch {}
+  return validateOfficialArryadiaEventUrl(raw);
 }
 
 async function resolveTarget(playerUrl) {
