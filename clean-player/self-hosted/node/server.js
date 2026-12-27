@@ -620,8 +620,16 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/bot/stream-candidates' && req.method === 'GET') {
       if (!botAuthorized(req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorized' }), 'application/json');
       const allMatches = await getAvailableBotMatches();
+      // A saved URL is not proof that the stream still works. SirTV rotates
+      // player keys/servers, so re-check saved fixtures periodically instead
+      // of permanently excluding every match that already has a streamUrl.
+      const STREAM_RECHECK_MS = 10 * 60 * 1000;
       const matches = allMatches
-        .filter(match => match.matchUrl && !match.streamUrl && match.status !== 'finished')
+        .filter(match => {
+          if (!match.matchUrl || match.status === 'finished') return false;
+          const saved = findCachedStream(match.matchUrl);
+          return !match.streamUrl || !saved || Date.now() - Number(saved.at || 0) >= STREAM_RECHECK_MS;
+        })
         .map(match => ({
           id: match.id, home: match.home, away: match.away,
           homeLogo: match.homeLogo, awayLogo: match.awayLogo,
