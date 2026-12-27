@@ -122,10 +122,9 @@ console.log('Fixture=' + fixtureId + ' savedAt=' + new Date(item.at).toISOString
   ' expiresAt=' + (expires ? new Date(expires * 1000).toISOString() : 'unknown') +
   ' secondsLeft=' + (expires ? Math.floor(expires - Date.now() / 1000) : 'unknown'));
 
-const upstream = await getText('SIRTV_ORIGIN', sourceUrl, {
+const upstream = await getText('SIRTV_ACTUAL_REFERER', sourceUrl, {
   'User-Agent': 'Mozilla/5.0',
-  'Referer': 'https://n2.sirtv.info/',
-  'Origin': 'https://n2.sirtv.info',
+  'Referer': 'https://snrt.player.easybroadcast.io/',
   'Accept': '*/*'
 });
 
