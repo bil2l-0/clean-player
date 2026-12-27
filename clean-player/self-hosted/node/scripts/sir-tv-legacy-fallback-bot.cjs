@@ -330,7 +330,7 @@ async function main() {
             'Content-Type': 'application/json',
             Accept: 'application/json'
           },
-          body: JSON.stringify({ matchIds: [...removedIds].map(id => 'm-' + id) }),
+          body: JSON.stringify({ matchIds: [...removedIds] }),
           signal: AbortSignal.timeout(30000)
         });
         const result = await response.json().catch(() => ({}));
