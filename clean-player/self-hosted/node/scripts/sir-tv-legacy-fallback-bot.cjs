@@ -283,9 +283,9 @@ function fixtureIdFromMatchUrl(value) {
     const u = new URL(value);
     for (const key of ['m', 'match', 'fixture', 'id']) {
       const id = u.searchParams.get(key);
-      if (id && /^\\d+$/.test(id)) return 'm-' + id;
+      if (id && /^\d+$/.test(id)) return 'm-' + id;
     }
-    const pathMatch = u.pathname.match(/(?:^|\\/)m-(\\d+)(?:\\/|$)/i);
+    const pathMatch = u.pathname.match(/(?:^|\/)m-(\d+)(?:\/|$)/i);
     return pathMatch ? 'm-' + pathMatch[1] : null;
   } catch { return null; }
 }
@@ -304,7 +304,7 @@ async function main() {
   if (todayVerified && tomorrowVerified) {
     const activeMatches = [...today, ...tomorrow];
     const activeUrls = new Set(activeMatches.map(match => match.matchUrl).filter(Boolean));
-    const activeIds = new Set(activeMatches.map(match => String(match.id || '').toLowerCase()).filter(id => /^m-\\d+$/.test(id)));
+    const activeIds = new Set(activeMatches.map(match => String(match.id || '').toLowerCase()).filter(id => /^m-\d+$/.test(id)));
     let removed = 0;
     const removedIds = new Set();
     for (const matchUrl of Object.keys(savedStreams)) {
