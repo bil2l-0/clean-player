@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const streamsPath = path.join(here, '..', 'data', 'streams.json');
@@ -69,6 +70,52 @@ if (!matchEntry) {
 
 const [matchUrl, item] = matchEntry;
 const sourceUrl = item.streamUrl;
+
+async function inspectBrowserRequestContext() {
+  let browser;
+  try {
+    browser = await puppeteer.launch({
+      headless: true,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+    });
+    const page = await browser.newPage();
+    await page.setUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+    const seen = new Set();
+    page.on('request', request => {
+      try {
+        const u = new URL(request.url());
+        if (u.hostname !== 'cdn.live.easybroadcast.io') return;
+        const h = request.headers();
+        const key = u.pathname + '|' + (h.referer || '') + '|' + (h.origin || '');
+        if (seen.has(key)) return;
+        seen.add(key);
+        console.log('BROWSER_CDN_REQUEST path=' + u.pathname +
+          ' referer=' + (h.referer ? safeUrl(h.referer) : 'none') +
+          ' origin=' + (h.origin || 'none'));
+      } catch {}
+    });
+    page.on('response', response => {
+      try {
+        const u = new URL(response.url());
+        if (u.hostname !== 'cdn.live.easybroadcast.io') return;
+        console.log('BROWSER_CDN_RESPONSE status=' + response.status() +
+          ' type=' + (response.headers()['content-type'] || 'unknown') +
+          ' path=' + u.pathname);
+      } catch {}
+    });
+    try {
+      await page.goto(matchUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      console.log('SIRTV_PAGE opened=' + safeUrl(page.url()));
+      await new Promise(resolve => setTimeout(resolve, 12000));
+    } catch (error) {
+      console.log('SIRTV_PAGE navigation=' + error.message);
+    }
+  } catch (error) {
+    console.log('BROWSER_INSPECTION failed: ' + error.message);
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+  }
+}
 const expires = Number(new URL(sourceUrl).searchParams.get('expires'));
 console.log('Fixture=' + fixtureId + ' savedAt=' + new Date(item.at).toISOString() +
   ' source=' + safeUrl(sourceUrl) +
@@ -107,6 +154,8 @@ if (proxied?.isPlaylist) {
     }
   }
 }
+
+await inspectBrowserRequestContext();
 
 if (upstream?.isPlaylist && proxied?.isPlaylist) {
   console.log('DIAGNOSIS: both the SirTV source manifest and Clean Player proxy returned HLS playlists.');
