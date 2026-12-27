@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/diagnose-arryadia-hls.yml'
+      - 'clean-player/self-hosted/node/scripts/diagnose-arryadia-hls.mjs'
   workflow_dispatch:
 
 permissions:
