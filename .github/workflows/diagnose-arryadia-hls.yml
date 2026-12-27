@@ -1,0 +1,29 @@
+name: Diagnose Arryadia HLS Playback
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/diagnose-arryadia-hls.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Test SirTV source and Clean Player HLS proxy
+        env:
+          CLEAN_PLAYER_URL: https://clean-player.enzonic.dev
+        run: node clean-player/self-hosted/node/scripts/diagnose-arryadia-hls.mjs
