@@ -306,17 +306,41 @@ async function main() {
     const activeUrls = new Set(activeMatches.map(match => match.matchUrl).filter(Boolean));
     const activeIds = new Set(activeMatches.map(match => String(match.id || '').toLowerCase()).filter(id => /^m-\\d+$/.test(id)));
     let removed = 0;
+    const removedIds = new Set();
     for (const matchUrl of Object.keys(savedStreams)) {
       const fixtureId = fixtureIdFromMatchUrl(matchUrl);
       if (activeUrls.has(matchUrl) || (fixtureId && activeIds.has(fixtureId.toLowerCase()))) continue;
       delete savedStreams[matchUrl];
-      streamCacheDelete(matchUrl);
+      if (fixtureId) removedIds.add(fixtureId);
       removed++;
     }
     if (removed) {
       fs.mkdirSync(path.dirname(STREAMS_FILE), { recursive: true });
       fs.writeFileSync(STREAMS_FILE, JSON.stringify(savedStreams, null, 2) + '\\n');
       console.log('Removed SirTV-deleted fixtures from Clean Player saved stream table:', removed);
+
+      // Purge the live Clean Player server too; changing the workflow checkout
+      // alone would not update the running service's local cache/file.
+      const token = process.env.CLEAN_PLAYER_BOT_TOKEN || '';
+      if (token && removedIds.size) {
+        const response = await fetch(BASE_URL + '/api/bot/remove-matches', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + token,
+            'Content-Type': 'application/json',
+            Accept: 'application/json'
+          },
+          body: JSON.stringify({ matchIds: [...removedIds].map(id => 'm-' + id) }),
+          signal: AbortSignal.timeout(30000)
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.ok) {
+          throw new Error('Clean Player live cleanup failed (' + response.status + '): ' + JSON.stringify(result));
+        }
+        console.log('Clean Player live server purged removed fixtures:', result.matchIds || []);
+      } else if (removedIds.size) {
+        console.log('CLEAN_PLAYER_BOT_TOKEN is missing; live server purge will be retried next cycle.');
+      }
     } else {
       console.log('Clean Player saved streams are synchronized with SirTV today/tomorrow schedules.');
     }
