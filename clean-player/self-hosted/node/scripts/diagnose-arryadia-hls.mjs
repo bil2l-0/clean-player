@@ -11,7 +11,7 @@ const matchEntry = Object.entries(JSON.parse(fs.readFileSync(streamsPath, 'utf8'
     try {
       const host = new URL(item?.streamUrl || '').hostname.toLowerCase();
       return host === 'cdn.live.easybroadcast.io' ||
-        (host === 'snrt.player.easybroadcast.io' && /^\\/events\\/73_arryadia_/i.test(new URL(item.streamUrl).pathname));
+        (host === 'snrt.player.easybroadcast.io' && /^\/events\/73_arryadia_/i.test(new URL(item.streamUrl).pathname));
     } catch { return false; }
   });
 const fixtureId = matchEntry
