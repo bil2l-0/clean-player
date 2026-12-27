@@ -76,8 +76,38 @@ function validateOfficialArryadiaEventUrl(raw) {
   }
   return parsed.origin + parsed.pathname.replace(/\/$/, '');
 }
+
+// EasyBroadcast HLS URLs are temporary and may vary in path/query shape.
+// Store the stable SNRT event page instead of the signed CDN playlist.
+function officialArryadiaEventFromHls(raw) {
+  try {
+    const parsed = new URL(raw);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.hostname.toLowerCase() !== 'cdn.live.easybroadcast.io' ||
+      !/\.m3u8$/i.test(parsed.pathname)
+    ) return null;
+
+    const candidates = [
+      parsed.pathname,
+      parsed.searchParams.get('token_path') || ''
+    ];
+    for (const candidate of candidates) {
+      let decoded = candidate;
+      try { decoded = decodeURIComponent(candidate); } catch {}
+      const match = decoded.match(/(?:^|\/)(73_arryadia_[a-z0-9_-]+)(?=\/|$)/i);
+      if (match) {
+        return 'https://snrt.player.easybroadcast.io/events/' + match[1];
+      }
+    }
+  } catch {}
+  return null;
+}
+
 function validateStreamUrl(raw) {
   try { return validatePlayerUrl(raw); } catch {}
+  const officialArryadiaUrl = officialArryadiaEventFromHls(raw);
+  if (officialArryadiaUrl) return validateOfficialArryadiaEventUrl(officialArryadiaUrl);
   try { return validateExternalHlsUrl(raw); } catch {}
   return validateOfficialArryadiaEventUrl(raw);
 }
