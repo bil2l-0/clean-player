@@ -1,0 +1,115 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const streamsPath = path.join(here, '..', 'data', 'streams.json');
+const baseUrl = (process.env.CLEAN_PLAYER_URL || 'https://clean-player.enzonic.dev').replace(/\\/+$/, '');
+const fixtureId = '4922883';
+const matchEntry = Object.entries(JSON.parse(fs.readFileSync(streamsPath, 'utf8')))
+  .find(([matchUrl, item]) => new URL(matchUrl).searchParams.get('m') === fixtureId &&
+    item?.streamUrl?.includes('cdn.live.easybroadcast.io'));
+
+function safeUrl(value) {
+  try {
+    const u = new URL(value);
+    return u.origin + u.pathname; // Never log signed query parameters.
+  } catch {
+    return '[invalid URL]';
+  }
+}
+
+function redactMetadata(text) {
+  return text.split(/\\r?\\n/)
+    .filter(line => /^#EXT-X-(STREAM-INF|MEDIA|KEY|MAP|PART|SERVER-CONTROL)/.test(line))
+    .slice(0, 12)
+    .map(line => line.replace(/URI="[^"]*"/g, 'URI="[redacted]"'))
+    .join(' | ');
+}
+
+async function getText(label, url, headers = {}) {
+  try {
+    const response = await fetch(url, {
+      redirect: 'follow',
+      headers,
+      signal: AbortSignal.timeout(25000)
+    });
+    const body = await response.text();
+    const isPlaylist = body.trimStart().startsWith('#EXTM3U');
+    console.log(label + ': status=' + response.status +
+      ' type=' + (response.headers.get('content-type') || 'unknown') +
+      ' bytes=' + body.length +
+      ' final=' + safeUrl(response.url) +
+      ' m3u8=' + isPlaylist);
+    const metadata = redactMetadata(body);
+    if (metadata) console.log(label + ' metadata: ' + metadata);
+    if (!response.ok) console.log(label + ' body: ' + body.slice(0, 180).replace(/\\s+/g, ' '));
+    return { response, body, isPlaylist };
+  } catch (error) {
+    console.log(label + ': request failed: ' + error.message);
+    return null;
+  }
+}
+
+function firstPlaylistUri(body) {
+  const lines = body.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
+  const streamIndex = lines.findIndex(line => line.startsWith('#EXT-X-STREAM-INF'));
+  if (streamIndex >= 0) {
+    return lines.slice(streamIndex + 1).find(line => !line.startsWith('#')) || null;
+  }
+  const map = body.match(/#EXT-X-MAP:[^\\r\\n]*URI="([^"]+)"/);
+  if (map) return map[1];
+  return lines.find(line => !line.startsWith('#')) || null;
+}
+
+if (!matchEntry) {
+  console.log('No saved EasyBroadcast stream found for fixture ' + fixtureId);
+  process.exit(2);
+}
+
+const [matchUrl, item] = matchEntry;
+const sourceUrl = item.streamUrl;
+const expires = Number(new URL(sourceUrl).searchParams.get('expires'));
+console.log('Fixture=' + fixtureId + ' savedAt=' + new Date(item.at).toISOString() +
+  ' source=' + safeUrl(sourceUrl) +
+  ' expiresAt=' + (expires ? new Date(expires * 1000).toISOString() : 'unknown') +
+  ' secondsLeft=' + (expires ? Math.floor(expires - Date.now() / 1000) : 'unknown'));
+
+const upstream = await getText('SIRTV_ORIGIN', sourceUrl, {
+  'User-Agent': 'Mozilla/5.0',
+  'Referer': 'https://n2.sirtv.info/',
+  'Origin': 'https://n2.sirtv.info',
+  'Accept': '*/*'
+});
+
+const proxyUrl = baseUrl + '/api/live.m3u8?u=' + encodeURIComponent(sourceUrl);
+const proxied = await getText('CLEAN_PLAYER_PROXY', proxyUrl, {
+  'User-Agent': 'Mozilla/5.0',
+  'Accept': 'application/vnd.apple.mpegurl,*/*'
+});
+
+if (proxied?.isPlaylist) {
+  const child = firstPlaylistUri(proxied.body);
+  if (child) {
+    const childUrl = new URL(child, baseUrl).href;
+    const media = await getText('PROXY_CHILD_PLAYLIST_OR_SEGMENT', childUrl, {
+      'User-Agent': 'Mozilla/5.0',
+      'Accept': '*/*'
+    });
+    if (media?.isPlaylist) {
+      const segment = firstPlaylistUri(media.body);
+      if (segment) {
+        await getText('PROXY_FIRST_MEDIA_SEGMENT', new URL(segment, childUrl).href, {
+          'User-Agent': 'Mozilla/5.0',
+          'Accept': '*/*'
+        });
+      }
+    }
+  }
+}
+
+if (upstream?.isPlaylist && proxied?.isPlaylist) {
+  console.log('DIAGNOSIS: both the SirTV source manifest and Clean Player proxy returned HLS playlists.');
+} else {
+  console.log('DIAGNOSIS: inspect the status above; the first failed stage identifies where playback stops.');
+}
