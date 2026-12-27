@@ -21,16 +21,42 @@ function normalize(value) {
     .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
     .replace(/[^\p{L}\p{N}]/gu, '');
 }
+// Team aliases are shared by the Botola detector and SirTV fixture matcher.
+// Keep names in Arabic, French, English and common abbreviations so the bot
+// recognizes the same club regardless of the source's language.
+const BOTOLA_CLUB_GROUPS = [
+  ['asfar','as far','far rabat','far','association sportive des forces armees royales','الجيش الملكي'],
+  ['codm','cod meknes','club omnisports de meknes','النادي المكناسي','النادي الرياضي المكناسي'],
+  ['dhj','difaa el jadida','difaa hassani el jadidi','difaâ hassani el jadidi','defaa el jadida','الدفاع الحسني الجديدي','الدفاع الجديدي'],
+  ['fus','fus rabat','fath union sport','fath union sportive','الفتح الرياضي','الفتح الرباطي'],
+  ['husa','hassania agadir','hassania union sport agadir','حسنية اكادير','حسنية أكادير'],
+  ['irt','ir tanger','ittihad tanger','ittihad riadi de tanger','اتحاد طنجة','الاتحاد الرياضي لطنجة'],
+  ['kacm','kawkab marrakech','kawkab athletic club de marrakech','الكوكب المراكشي'],
+  ['mas','maghreb fes','maghreb de fes','maghreb association sportive','المغرب الفاسي','المغرب الرياضي الفاسي'],
+  ['mat','moghre b tetouan','moghreb athletic tetouan','moghreb tetouan','المغرب التطواني','المغرب أتلتيك تطوان'],
+  ['rca','raja','raja casablanca','raja club athletic','الرجاء','الرجاء الرياضي'],
+  ['rcaz','renaissance zemamra','renaissance club athletic zemamra','نهضة الزمامرة','نهضة أتلتيك الزمامرة'],
+  ['rsb','rs berkane','renaissance berkane','renaissance sportive de berkane','نهضة بركان','النهضة الرياضية البركانية'],
+  ['usat','us amal tiznit','union sportif amal tiznit','امل تزنيت','أمل تزنيت'],
+  ['uts','union touarga','union touarga sport','اتحاد تواركة','الاتحاد التوركي'],
+  ['wac','wydad','wydad casablanca','wydad athletic club','الوداد','الوداد الرياضي'],
+  ['wst','wydad temara','wydad sportif temara','وداد تمارة']
+];
 function aliases(values) {
   const groups = [
     ['usmalger','usmdalger','usmalgiers','اتحادالجزائر','اتحادالعاصمة','اتحادالجزائرالعاصمة','اتحادالعاصمه'],
-    ['mcalger','mouloudiaclubdalger','mouloudiaalger','مولوديةالجزائر','مولوديةالعاصمة','مولوديةالجزائرالعاصمة']
+    ['mcalger','mouloudiaclubdalger','mouloudiaalger','مولوديةالجزائر','مولوديةالعاصمة','مولوديةالجزائرالعاصمة'],
+    ...BOTOLA_CLUB_GROUPS
   ];
   const out = new Set((values || []).map(normalize).filter(Boolean));
   for (const group of groups) if (group.some(x => out.has(normalize(x)))) {
     for (const x of group) out.add(normalize(x));
   }
   return [...out];
+}
+function isBotolaMatch(match) {
+  const names = new Set(aliases([match && match.home, match && match.away]));
+  return BOTOLA_CLUB_GROUPS.some(group => group.some(name => names.has(normalize(name))));
 }
 function sameLogo(a, b) {
   try {
@@ -452,7 +478,11 @@ async function main() {
     const scheduleHasArryadiaHls = isDirectHls(match.streamUrl, match.matchUrl);
     const inspectLivePlayerForDirectHls =
       match.status === 'live' && isPlayer(activePlayerUrl, match.matchUrl);
-    return (!match.streamUrl && !saved) || scheduleHasArryadiaHls ||
+    // Every Botola fixture is rechecked on every scheduled bot cycle, even
+    // when SirTV already supplied a player URL. The Botola source frequently
+    // rotates between a temporary player and the stable SNRT Arryadia event.
+    // Other competitions keep the existing lightweight candidate rules.
+    return isBotolaMatch(match) || (!match.streamUrl && !saved) || scheduleHasArryadiaHls ||
       refreshExpiringHls || inspectLivePlayerForDirectHls;
   });
   console.log('Legacy fallback candidates:',matches.length);
@@ -475,9 +505,18 @@ async function main() {
           console.log('Rejected direct HLS URL: no official Arryadia event page could be derived.');
           continue;
         }
-        saveLocalStream(match.matchUrl, savedStreamUrl);
-        console.log('Legacy fallback saved locally:',match.id,
-          isDirectHls(streamUrl) ? '(official Arryadia player)' : '(SirTV player)');
+        const existingStream = (savedStreams[match.matchUrl] && savedStreams[match.matchUrl].streamUrl) || match.streamUrl || '';
+        if (isOfficialArryadiaEvent(savedStreamUrl, match.matchUrl)) {
+          // Official SNRT event pages are stable and take priority for Botola.
+          saveLocalStream(match.matchUrl, savedStreamUrl);
+          console.log('Saved stable official SNRT Arryadia player for:', match.home, 'vs', match.away, '|', match.id);
+        } else if (!existingStream) {
+          saveLocalStream(match.matchUrl, savedStreamUrl);
+          console.log('Legacy fallback saved locally:',match.id,'(SirTV player)');
+        } else {
+          console.log('Kept existing working stream for:', match.home, 'vs', match.away,
+            '- no official SNRT event was detected in this cycle.');
+        }
       }catch(e){console.error('Legacy fallback failed for',match.id,':',e.message);}
     }
   } finally { await fallbackBrowser.close(); }
