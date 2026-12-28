@@ -556,31 +556,31 @@ async function getMatches(day) {
   return refreshMatches(day);
 }
 function mobileHlsUrlFromHtml(html, base) {
-  const normalized = String(html || '').replace(/\\\\\\//g, '/').replace(/&amp;/gi, '&').replace(/\\\\u0026/gi, '&');
+  const normalized = String(html || '').replace(/\\\//g, '/').replace(/&amp;/gi, '&').replace(/\\u0026/gi, '&');
   const accept = value => {
     try {
       const candidate = new URL(decodeHtml(value), base);
-      if (candidate.hostname.toLowerCase() !== 'fastly.live.brightcove.com' || !/\\.m3u8$/i.test(candidate.pathname)) return null;
+      if (candidate.hostname.toLowerCase() !== 'fastly.live.brightcove.com' || !/\.m3u8$/i.test(candidate.pathname)) return null;
       return validateBrightcoveUrl(candidate.href, true);
     } catch { return null; }
   };
   // Read data-url, data-mobile-url, legacy data-path, and other data-* stream attributes.
   const tagRe = /<[a-z][^>]*>/gi; let tag;
   while ((tag = tagRe.exec(normalized))) {
-    const attrs = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))/g; let attr;
+    const attrs = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g; let attr;
     while ((attr = attrs.exec(tag[0]))) {
       const key = attr[1].toLowerCase();
       if (!key.startsWith('data-')) continue;
       const value = attr[2] ?? attr[3] ?? attr[4] ?? '';
-      if (!value || (!/url|path|src|stream|hls|file|video|play|link/i.test(key) && !/\\.m3u8/i.test(value))) continue;
+      if (!value || (!/url|path|src|stream|hls|file|video|play|link/i.test(key) && !/\.m3u8/i.test(value))) continue;
       const found = accept(value); if (found) return found;
     }
   }
   // SirTV's XOR-encoded tabsConfig may contain the only available stream URL.
-  const scriptRe = /<script[^>]*>([\\s\\S]*?)<\\/script>/gi; let sm;
+  const scriptRe = /<script[^>]*>([\s\S]*?)<\/script>/gi; let sm;
   while ((sm = scriptRe.exec(normalized))) {
-    const bm = sm[1].match(/_0x\\s*=\\s*["']([A-Za-z0-9+/=]{40,})["']/);
-    const km = sm[1].match(/(?:var\\s+)?(?:k|key|_k)\\s*=\\s*["']([^"']{1,64})["']/);
+    const bm = sm[1].match(/_0x\s*=\s*["']([A-Za-z0-9+/=]{40,})["']/);
+    const km = sm[1].match(/(?:var\s+)?(?:k|key|_k)\s*=\s*["']([^"']{1,64})["']/);
     if (!bm || !km) continue;
     try {
       const raw = Buffer.from(bm[1], 'base64').toString('latin1'); let dec = '';
@@ -598,7 +598,7 @@ function mobileHlsUrlFromHtml(html, base) {
       const found = walk(json); if (found) return found;
     } catch (_) {}
   }
-  const direct = normalized.match(/https?:(?:\\\\?\\/){2}[^\\s"'<>]{5,900}?\\.m3u8(?:\\?[^\\s"'<>]*)?/gi) || [];
+  const direct = normalized.match(/https?:(?:\\?\/){2}[^\s"'<>]{5,900}?\.m3u8(?:\?[^\s"'<>]*)?/gi) || [];
   for (const value of direct) { const found = accept(value); if (found) return found; }
   return null;
 }
