@@ -561,7 +561,7 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
     currentSource=src;
     stage.classList.remove('no-source');
     showControls();
-    const api='/api/live.m3u8?u='+encodeURIComponent(src)+(selectedVariant?'&v='+encodeURIComponent(selectedVariant):'');
+    const api='/api/live.m3u8?src='+encodeURIComponent(src)+(selectedVariant?'&v='+encodeURIComponent(selectedVariant):'');
 
     if(Hls.isSupported()){
       hls=new Hls({
@@ -690,7 +690,7 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
     qualitySelect.innerHTML='<option value="">Auto</option>';
     qualitySelect.disabled=false;
     try{
-      const response=await fetch('/api/qualities?u='+encodeURIComponent(src),{cache:'no-store'});
+      const response=await fetch('/api/qualities?src='+encodeURIComponent(src),{cache:'no-store'});
       const data=await response.json();
       if(requestId!==qualityRequest) return;
       const qualities=response.ok && data.ok && Array.isArray(data.qualities)?data.qualities:[];
