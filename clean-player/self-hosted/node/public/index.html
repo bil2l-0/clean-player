@@ -391,8 +391,17 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
       }
     }
   }
+  function isSirTvPlayerPage(value){
+    try {
+      const url=new URL(String(value||''));
+      return /\/playerv5\.php$/i.test(url.pathname) &&
+        /(^|\.)((siiir\.online)|(sirtv\.info)|(sirtv\.top)|(tvsiir\.co)|(tvsiiir\.co)|(siiiir\.kora-live\.app))$/i.test(url.hostname);
+    } catch(_){ return false; }
+  }
   async function openMatch(match,card,hint){
-    if(match.streamUrl){
+    // A playerv5 page is not a playable media URL: resolve its authorized
+    // mobile HLS source through /api/stream before opening the video element.
+    if(match.streamUrl && !isSirTvPlayerPage(match.streamUrl)){
       urlIn.value='';selectedVariant='';load(match.streamUrl);loadQualities(match.streamUrl);return;
     }
     if(!match.matchUrl){
@@ -670,6 +679,14 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
       qualitySelect.disabled=true;
       return;
     }
+    try {
+      const source = new URL(src);
+      if(source.protocol==='https:' && source.hostname.toLowerCase()==='fastly.live.brightcove.com' && /\.m3u8$/i.test(source.pathname)){
+        setQualityNote('Auto · source-managed');
+        qualitySelect.disabled=false;
+        return;
+      }
+    } catch(_){}
     qualitySelect.innerHTML='<option value="">Auto</option>';
     qualitySelect.disabled=false;
     try{
