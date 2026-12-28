@@ -247,8 +247,7 @@ async function readJsonBody(req, maxBytes = 16384) {
 
 // ---------------------------------------------------------------------------
 // SirTV fixtures: scrape only the match cards; never expose competition data.
-const SIRTV_PAGES = {  today: ['https://tvsiiir.co/today-matches/', 'https://tvsiir.co/today-matches/'],
-  tomorrow: ['https://tvsiiir.co/tomorrow-matches/', 'https://tvsiir.co/tomorrow-matches/'],
+const SIRTV_PAGES = {  today: ['https://tvsiiir.co/today-matches/', 'https://tvsiir.co/today-matches/'],  tomorrow: ['https://tvsiiir.co/tomorrow-matches/', 'https://tvsiir.co/tomorrow-matches/'],
 };
 const matchesCache = new Map();
 const matchesInFlight = new Map();
@@ -497,8 +496,7 @@ async function getMatches(day) {
     refreshMatches(day).catch(() => {});
     return cached;
   }  return refreshMatches(day);
-}
-function mobileHlsUrlFromHtml(html, base) {
+}function mobileHlsUrlFromHtml(html, base) {
   const normalized = String(html || '').replace(/\\\//g, '/').replace(/&amp;/gi, '&').replace(/\\u0026/g, '&');
   const re = /\bdata-mobile-url\s*=\s*(["'])(.*?)\1/gi;
   let match;
@@ -588,14 +586,26 @@ async function discoverStream(matchUrl) {
     return cached;
   }
   const pageHtml = await fetchText(valid, 20000);
-  // SirTV's mobile player exposes its direct HLS playlist in data-mobile-url.
-  let streamUrl = mobileHlsUrlFromHtml(pageHtml, valid) ||
-    playerUrlFromHtml(pageHtml, valid) || dynamicPlayerUrlFromHtml(pageHtml, valid);
+  // The direct HLS attribute is on the playerv5 page, not always the fixture page.
+  let streamUrl = mobileHlsUrlFromHtml(pageHtml, valid);
+  const findPlayerStream = async (html, base) => {
+    const playerUrl = playerUrlFromHtml(html, base) || dynamicPlayerUrlFromHtml(html, base);
+    if (!playerUrl) return null;
+    try {
+      const playerHtml = await fetchText(playerUrl, 20000);
+      const direct = mobileHlsUrlFromHtml(playerHtml, playerUrl);
+      if (direct) return direct;
+    } catch (error) {
+      console.warn('Could not inspect SirTV player page:', error.message);
+    }
+    return playerUrl;
+  };
+  if (!streamUrl) streamUrl = await findPlayerStream(pageHtml, valid);
   if (!streamUrl) {
     for (const hardUrl of hardUrlsFromHtml(pageHtml, valid).slice(0, 3)) {
       try {
         const hardHtml = await fetchText(hardUrl, 15000);
-        streamUrl = playerUrlFromHtml(hardHtml, hardUrl) || dynamicPlayerUrlFromHtml(hardHtml, hardUrl);
+        streamUrl = mobileHlsUrlFromHtml(hardHtml, hardUrl) || await findPlayerStream(hardHtml, hardUrl);
         if (streamUrl) break;
       } catch {}
     }
@@ -745,10 +755,10 @@ const server = http.createServer(async (req, res) => {
             return send(res, 422, JSON.stringify({ ok: false, error: 'player URL is missing match/key' }), 'application/json');
           }
           const matchQuery = new URL(matchUrl).searchParams;
-          const sourceMatch = matchQuery.get('match') || matchQuery.get('m') || matchQuery.get('fixture') || '';          if (sourceMatch && /^\d+$/.test(sourceMatch) && sourceMatch !== playerMatch) {
+          const sourceMatch = matchQuery.get('match') || matchQuery.get('m') || matchQuery.get('fixture') || '';
+          if (sourceMatch && /^\d+$/.test(sourceMatch) && sourceMatch !== playerMatch) {
             return send(res, 422, JSON.stringify({ ok: false, error: 'player match ID does not match fixture URL' }), 'application/json');
-          }
-        } catch {
+          }        } catch {
           try { validateBrightcoveUrl(streamUrl, true); }
           catch (error) {
             return send(res, 422, JSON.stringify({ ok: false, error: String(error.message || error) }), 'application/json');
