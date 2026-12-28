@@ -811,7 +811,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (u.pathname === '/api/info') {
-      const raw = u.searchParams.get('u');
+      const raw = u.searchParams.get('src');
       if (!raw) return send(res, 400, JSON.stringify({ ok: false, error: 'missing u' }), 'application/json');
 
       // Validate before any network access so invalid input never becomes an upstream 502.
@@ -832,7 +832,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (u.pathname === '/api/qualities') {
-      const raw = u.searchParams.get('u');
+      const raw = u.searchParams.get('src');
       if (!raw) return send(res, 400, JSON.stringify({ ok: false, error: 'missing u' }), 'application/json');
       const src = validatePlayerUrl(raw);
       const cacheKey = src;
@@ -909,7 +909,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (u.pathname === '/api/live.m3u8') {
-      const src = u.searchParams.get('u');
+      const src = u.searchParams.get('src');
       if (!src) return send(res, 400, '# missing u');
       let externalSource = false;
       try {
@@ -950,7 +950,7 @@ const server = http.createServer(async (req, res) => {
               }
             }
             validateExternalMediaUrl(child.href);
-            return '/api/live.m3u8?u=' + encodeURIComponent(child.href);
+            return '/api/live.m3u8?src=' + encodeURIComponent(child.href);
           };
           playlist = playlist.split(/\r?\n/).map(line => {
             if (!line) return line;
@@ -990,7 +990,7 @@ const server = http.createServer(async (req, res) => {
           const vm = /([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*_(?:uhd|hd|md|sd|\d{3,4}p))/.exec(line);
           const v = vm ? '_' + vm[1] : usedVariant;
           idx++;
-          return `/api/live.m3u8?u=${encodeURIComponent(src)}&v=${encodeURIComponent(v)}&n=${idx}`;
+          return `/api/live.m3u8?src=${encodeURIComponent(src)}&v=${encodeURIComponent(v)}&n=${idx}`;
         }).join('\n');
       }
       return send(res, 200, body, 'application/vnd.apple.mpegurl');
