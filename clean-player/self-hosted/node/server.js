@@ -247,8 +247,7 @@ async function readJsonBody(req, maxBytes = 16384) {
 
 // ---------------------------------------------------------------------------
 // SirTV fixtures: scrape only the match cards; never expose competition data.
-const SIRTV_PAGES = {
-  today: ['https://tvsiiir.co/today-matches/', 'https://tvsiir.co/today-matches/'],
+const SIRTV_PAGES = {  today: ['https://tvsiiir.co/today-matches/', 'https://tvsiir.co/today-matches/'],
   tomorrow: ['https://tvsiiir.co/tomorrow-matches/', 'https://tvsiir.co/tomorrow-matches/'],
 };
 const matchesCache = new Map();
@@ -497,12 +496,11 @@ async function getMatches(day) {
     // Stale-while-revalidate: return the last schedule immediately and refresh quietly.
     refreshMatches(day).catch(() => {});
     return cached;
-  }
-  return refreshMatches(day);
+  }  return refreshMatches(day);
 }
 function mobileHlsUrlFromHtml(html, base) {
   const normalized = String(html || '').replace(/\\\//g, '/').replace(/&amp;/gi, '&').replace(/\\u0026/g, '&');
-  const re = /\\bdata-mobile-url\\s*=\\s*(["'])(.*?)\\1/gi;
+  const re = /\bdata-mobile-url\s*=\s*(["'])(.*?)\1/gi;
   let match;
   while ((match = re.exec(normalized))) {
     try {
@@ -747,8 +745,7 @@ const server = http.createServer(async (req, res) => {
             return send(res, 422, JSON.stringify({ ok: false, error: 'player URL is missing match/key' }), 'application/json');
           }
           const matchQuery = new URL(matchUrl).searchParams;
-          const sourceMatch = matchQuery.get('match') || matchQuery.get('m') || matchQuery.get('fixture') || '';
-          if (sourceMatch && /^\d+$/.test(sourceMatch) && sourceMatch !== playerMatch) {
+          const sourceMatch = matchQuery.get('match') || matchQuery.get('m') || matchQuery.get('fixture') || '';          if (sourceMatch && /^\d+$/.test(sourceMatch) && sourceMatch !== playerMatch) {
             return send(res, 422, JSON.stringify({ ok: false, error: 'player match ID does not match fixture URL' }), 'application/json');
           }
         } catch {
