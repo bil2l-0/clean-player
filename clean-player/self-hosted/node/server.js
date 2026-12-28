@@ -5,6 +5,45 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
+const dns = require('dns').promises;
+const net = require('net');
+
+
+function cpIsPublicAddress(address) {
+  const family = net.isIP(address);
+  if (family === 4) {
+    const [a,b] = address.split('.').map(Number);
+    return !(a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 0 || b === 168)) ||
+      (a === 198 && (b === 18 || b === 19 || b === 51)) || (a === 203 && b === 0));
+  }
+  if (family === 6) { const x = address.toLowerCase(); return (x.startsWith('2') || x.startsWith('3')) && !x.startsWith('2001:db8:'); }
+  return false;
+}
+async function assertPublicUrl(value) {
+  const u = new URL(value);
+  if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('URL not allowed');
+  const host = u.hostname.replace(/^\\[|\\]$/g, '').toLowerCase();
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) throw new Error('Private host blocked');
+  if (net.isIP(host)) { if (!cpIsPublicAddress(host)) throw new Error('Private IP blocked'); return u; }
+  const rows = await dns.lookup(host, { all: true, verbatim: true });
+  if (!rows.length || rows.some(row => !cpIsPublicAddress(row.address))) throw new Error('Non-public DNS target blocked');
+  return u;
+}
+async function safeFetch(value, options = {}) {
+  let current = String(value), previousOrigin = '';
+  for (let hop = 0; hop <= 8; hop++) {
+    const u = await assertPublicUrl(current), headers = { ...(options.headers || {}) };
+    if (previousOrigin && previousOrigin !== u.origin) for (const key of Object.keys(headers)) if (['cookie','authorization'].includes(key.toLowerCase())) delete headers[key];
+    const response = await fetch(u.href, { ...options, headers, redirect: 'manual' });
+    if (![301,302,303,307,308].includes(response.status)) return response;
+    const location = response.headers.get('location'); if (!location) return response;
+    try { await response.arrayBuffer(); } catch (_) {}
+    previousOrigin = u.origin; current = new URL(location, u).href;
+  }
+  throw new Error('Too many redirects');
+}
 
 const PORT = process.env.PORT || 3000;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -277,6 +316,32 @@ function loadSavedStreams() {
 
 const streamDiscoveryInFlight = new Set();
 
+const externalCookieJar = new Map(), externalRefererPolicy = new Map();
+function rememberExternalCookies(host, headers) {
+  const list = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : (headers.get('set-cookie') ? [headers.get('set-cookie')] : []);
+  if (!list.length) return;
+  if (!externalCookieJar.has(host)) externalCookieJar.set(host, new Map());
+  const jar = externalCookieJar.get(host);
+  for (const raw of list) { const first = String(raw).split(';')[0], i = first.indexOf('='); if (i > 0) jar.set(first.slice(0,i).trim(), first.slice(i+1).trim()); }
+}
+function externalCookieHeader(host) { const jar = externalCookieJar.get(host); return jar && jar.size ? [...jar].map(([k,v]) => k + '=' + v).join('; ') : ''; }
+async function fetchExternalMedia(target, pageRef, rangeHeader) {
+  const host = new URL(target).host, known = externalRefererPolicy.get(host), modes = known ? [known,...['page','self','none'].filter(x=>x!==known)] : ['page','self','none'];
+  let last = null;
+  for (const mode of modes) {
+    const headers = { 'User-Agent': UA, 'Accept': '*/*' };
+    const ref = mode === 'page' ? (pageRef || '') : mode === 'self' ? new URL(target).origin + '/' : '';
+    if (ref) { headers.Referer = ref; headers.Origin = new URL(ref).origin; }
+    const cookie = externalCookieHeader(host); if (cookie) headers.Cookie = cookie;
+    if (rangeHeader) headers.Range = rangeHeader;
+    const response = await safeFetch(target, { signal: AbortSignal.timeout(20000), headers });
+    rememberExternalCookies(host, response.headers); last = response;
+    if (response.ok || ![401,403,451].includes(response.status)) { externalRefererPolicy.set(host,mode); return response; }
+  }
+  return last;
+}
+
+
 function decodeHtml(value) {
   return String(value || '')
     .replace(/&amp;/gi, '&').replace(/&quot;/gi, '"')
@@ -437,8 +502,7 @@ function parseMatchCard(card, base) {
   };
 }
 async function fetchText(url, timeout = 18000) {
-  const response = await fetch(url, {
-    redirect: 'follow',
+  const response = await safeFetch(url, {
     signal: AbortSignal.timeout(timeout),
     headers: { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'ar,en;q=0.9' }
   });
@@ -492,16 +556,50 @@ async function getMatches(day) {
   return refreshMatches(day);
 }
 function mobileHlsUrlFromHtml(html, base) {
-  const normalized = String(html || '').replace(/\\\//g, '/').replace(/&amp;/gi, '&').replace(/\\u0026/g, '&');
-  const re = /\bdata-mobile-url\s*=\s*(["'])(.*?)\1/gi;
-  let match;
-  while ((match = re.exec(normalized))) {
+  const normalized = String(html || '').replace(/\\\\\\//g, '/').replace(/&amp;/gi, '&').replace(/\\\\u0026/gi, '&');
+  const accept = value => {
     try {
-      const candidate = new URL(decodeHtml(match[2]), base);
-      if (candidate.hostname.toLowerCase() !== 'fastly.live.brightcove.com') continue;
+      const candidate = new URL(decodeHtml(value), base);
+      if (candidate.hostname.toLowerCase() !== 'fastly.live.brightcove.com' || !/\\.m3u8$/i.test(candidate.pathname)) return null;
       return validateBrightcoveUrl(candidate.href, true);
-    } catch {}
+    } catch { return null; }
+  };
+  // Read data-url, data-mobile-url, legacy data-path, and other data-* stream attributes.
+  const tagRe = /<[a-z][^>]*>/gi; let tag;
+  while ((tag = tagRe.exec(normalized))) {
+    const attrs = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))/g; let attr;
+    while ((attr = attrs.exec(tag[0]))) {
+      const key = attr[1].toLowerCase();
+      if (!key.startsWith('data-')) continue;
+      const value = attr[2] ?? attr[3] ?? attr[4] ?? '';
+      if (!value || (!/url|path|src|stream|hls|file|video|play|link/i.test(key) && !/\\.m3u8/i.test(value))) continue;
+      const found = accept(value); if (found) return found;
+    }
   }
+  // SirTV's XOR-encoded tabsConfig may contain the only available stream URL.
+  const scriptRe = /<script[^>]*>([\\s\\S]*?)<\\/script>/gi; let sm;
+  while ((sm = scriptRe.exec(normalized))) {
+    const bm = sm[1].match(/_0x\\s*=\\s*["']([A-Za-z0-9+/=]{40,})["']/);
+    const km = sm[1].match(/(?:var\\s+)?(?:k|key|_k)\\s*=\\s*["']([^"']{1,64})["']/);
+    if (!bm || !km) continue;
+    try {
+      const raw = Buffer.from(bm[1], 'base64').toString('latin1'); let dec = '';
+      for (let i = 0; i < raw.length; i++) dec += String.fromCharCode(raw.charCodeAt(i) ^ km[1].charCodeAt(i % km[1].length));
+      const json = JSON.parse(Buffer.from(dec, 'latin1').toString('utf8'));
+      const walk = value => {
+        if (Array.isArray(value)) { for (const item of value) { const found = walk(item); if (found) return found; } return null; }
+        if (!value || typeof value !== 'object') return null;
+        for (const key of ['url','path','link','stream','src','mobile_url','mobileUrl','mobile_path','mobilePath','murl']) {
+          if (typeof value[key] === 'string') { const found = accept(value[key]); if (found) return found; }
+        }
+        for (const item of Object.values(value)) { const found = walk(item); if (found) return found; }
+        return null;
+      };
+      const found = walk(json); if (found) return found;
+    } catch (_) {}
+  }
+  const direct = normalized.match(/https?:(?:\\\\?\\/){2}[^\\s"'<>]{5,900}?\\.m3u8(?:\\?[^\\s"'<>]*)?/gi) || [];
+  for (const value of direct) { const found = accept(value); if (found) return found; }
   return null;
 }
 function playerUrlFromHtml(html, base) {
@@ -923,16 +1021,7 @@ const server = http.createServer(async (req, res) => {
         const isBrightcove = diagnosticHost === 'fastly.live.brightcove.com';
         if (isBrightcove) console.log('[brightcove] proxy request started');
         const external = validateExternalMediaUrl(src);
-        const upstream = await fetch(external, {
-          redirect: 'follow',
-          signal: AbortSignal.timeout(20000),
-          headers: {
-            'User-Agent': UA,
-            'Referer': external.hostname.toLowerCase() === 'fastly.live.brightcove.com'
-              ? 'https://siiir.online/' : 'https://snrt.player.easybroadcast.io/',
-            'Accept': '*/*'
-          }
-        });
+        const upstream = await fetchExternalMedia(external, 'https://siiir.online/', req.headers.range || '');;
         if (isBrightcove) {
           console.log('[brightcove] upstream response', JSON.stringify({
             status: upstream.status,
@@ -973,11 +1062,9 @@ const server = http.createServer(async (req, res) => {
           return send(res, 200, playlist, 'application/vnd.apple.mpegurl', { 'Access-Control-Allow-Origin': '*' });
         }
         const bytes = Buffer.from(await upstream.arrayBuffer());
-        return send(res, 200, bytes, contentType || 'application/octet-stream', {
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'no-store',
-          'Accept-Ranges': 'bytes'
-        });
+        const extra = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes' };
+        for (const key of ['content-range','content-length']) { const value = upstream.headers.get(key); if (value) extra[key] = value; }
+        return send(res, upstream.status === 206 ? 206 : 200, bytes, contentType || 'application/octet-stream', extra);
       }
       const t = await resolveTarget(src);
 
