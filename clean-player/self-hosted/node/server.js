@@ -910,6 +910,7 @@ const server = http.createServer(async (req, res) => {
 
     if (u.pathname === '/api/live.m3u8') {
       const src = u.searchParams.get('src');
+      const diagnosticStartedAt = Date.now();
       if (!src) return send(res, 400, '# missing u');
       let externalSource = false;
       try {
@@ -917,6 +918,10 @@ const server = http.createServer(async (req, res) => {
         externalSource = host === 'cdn.live.easybroadcast.io' || host === 'fastly.live.brightcove.com';
       } catch {}
       if (externalSource) {
+        const diagnosticStartedAt = Date.now();
+        const diagnosticHost = (() => { try { return new URL(src).hostname.toLowerCase(); } catch { return 'invalid'; } })();
+        const isBrightcove = diagnosticHost === 'fastly.live.brightcove.com';
+        if (isBrightcove) console.log('[brightcove] proxy request started');
         const external = validateExternalMediaUrl(src);
         const upstream = await fetch(external, {
           redirect: 'follow',
@@ -928,6 +933,14 @@ const server = http.createServer(async (req, res) => {
             'Accept': '*/*'
           }
         });
+        if (isBrightcove) {
+          console.log('[brightcove] upstream response', JSON.stringify({
+            status: upstream.status,
+            contentType: upstream.headers.get('content-type') || '',
+            finalHost: (() => { try { return new URL(upstream.url).hostname; } catch { return 'invalid'; } })(),
+            elapsedMs: Date.now() - diagnosticStartedAt
+          }));
+        }
         if (!upstream.ok) return send(res, upstream.status, '# upstream HLS HTTP ' + upstream.status, 'application/vnd.apple.mpegurl');
         const finalUrl = validateExternalMediaUrl(upstream.url);
         const contentType = upstream.headers.get('content-type') || '';
@@ -998,6 +1011,17 @@ const server = http.createServer(async (req, res) => {
 
     return send(res, 404, 'not found');
   } catch (e) {
+    if (u && u.pathname === '/api/live.m3u8') {
+      let requestHost = 'unknown';
+      try { requestHost = new URL(u.searchParams.get('src') || '').hostname.toLowerCase(); } catch {}
+      if (requestHost === 'fastly.live.brightcove.com') {
+        console.error('[brightcove] proxy request failed', JSON.stringify({
+          name: e && e.name || 'Error',
+          code: e && e.code || '',
+          elapsedMs: typeof diagnosticStartedAt === 'number' ? Date.now() - diagnosticStartedAt : null
+        }));
+      }
+    }
     return send(res, 502, JSON.stringify({ ok: false, error: String((e && e.message) || e) }), 'application/json');
   }
 });
