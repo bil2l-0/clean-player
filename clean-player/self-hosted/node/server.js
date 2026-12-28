@@ -921,7 +921,12 @@ const server = http.createServer(async (req, res) => {
         const upstream = await fetch(external, {
           redirect: 'follow',
           signal: AbortSignal.timeout(20000),
-          headers: { 'User-Agent': UA, 'Referer': 'https://snrt.player.easybroadcast.io/', 'Accept': '*/*' }
+          headers: {
+            'User-Agent': UA,
+            'Referer': external.hostname.toLowerCase() === 'fastly.live.brightcove.com'
+              ? 'https://siiir.online/' : 'https://snrt.player.easybroadcast.io/',
+            'Accept': '*/*'
+          }
         });
         if (!upstream.ok) return send(res, upstream.status, '# upstream HLS HTTP ' + upstream.status, 'application/vnd.apple.mpegurl');
         const finalUrl = validateExternalMediaUrl(upstream.url);
