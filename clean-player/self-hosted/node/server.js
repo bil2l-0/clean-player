@@ -123,7 +123,6 @@ function officialArryadiaEventFromHls(raw) {
   } catch {}
   return null;
 }
-
 function validateStreamUrl(raw) {
   try { return validatePlayerUrl(raw); } catch {}
   const officialArryadiaUrl = officialArryadiaEventFromHls(raw);
@@ -132,7 +131,6 @@ function validateStreamUrl(raw) {
   try { return validateBrightcoveUrl(raw, true); } catch {}
   return validateOfficialArryadiaEventUrl(raw);
 }
-
 async function resolveTarget(playerUrl) {
   playerUrl = validatePlayerUrl(playerUrl);
   const c = pageCache.get(playerUrl);
@@ -155,14 +153,12 @@ async function resolveTarget(playerUrl) {
   }
   throw lastErr;
 }
-
 function edgeOrder() {
   const list = [...EDGES];
   const recent = [...edgeOk.entries()].sort((a, b) => b[1] - a[1])[0];
   if (recent) return [recent[0], ...list.filter((x) => x !== recent[0])];
   return list;
 }
-
 async function mint(referer, streamPath, variant) {
   let lastErr;
   for (const host of edgeOrder()) {
@@ -188,7 +184,6 @@ async function mint(referer, streamPath, variant) {
   }
   throw lastErr || new Error('cannot mint session');
 }
-
 async function fetchPlaylist(referer, streamPath, variant) {
   const key = referer + '|' + variant;
 
@@ -229,13 +224,11 @@ function send(res, code, body, type, extra) {
   }, extra || {}));
   res.end(body);
 }
-
 function botAuthorized(req) {
   const expected = process.env.CLEAN_PLAYER_BOT_TOKEN || '';
   const supplied = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   return Boolean(expected && supplied && supplied === expected);
 }
-
 async function readJsonBody(req, maxBytes = 16384) {
   let body = '';
   for await (const chunk of req) {
@@ -495,8 +488,10 @@ async function getMatches(day) {
     // Stale-while-revalidate: return the last schedule immediately and refresh quietly.
     refreshMatches(day).catch(() => {});
     return cached;
-  }  return refreshMatches(day);
-}function mobileHlsUrlFromHtml(html, base) {
+  }
+  return refreshMatches(day);
+}
+function mobileHlsUrlFromHtml(html, base) {
   const normalized = String(html || '').replace(/\\\//g, '/').replace(/&amp;/gi, '&').replace(/\\u0026/g, '&');
   const re = /\bdata-mobile-url\s*=\s*(["'])(.*?)\1/gi;
   let match;
@@ -509,7 +504,6 @@ async function getMatches(day) {
   }
   return null;
 }
-
 function playerUrlFromHtml(html, base) {
   const normalized = String(html || '').replace(/\\\//g, '/').replace(/&amp;/gi, '&').replace(/\\u0026/g, '&');
   const values = [];
