@@ -24,7 +24,7 @@ function cpIsPublicAddress(address) {
 async function assertPublicUrl(value) {
   const u = new URL(value);
   if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('URL not allowed');
-  const host = u.hostname.replace(/^\\[|\\]$/g, '').toLowerCase();
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) throw new Error('Private host blocked');
   if (net.isIP(host)) { if (!cpIsPublicAddress(host)) throw new Error('Private IP blocked'); return u; }
   const rows = await dns.lookup(host, { all: true, verbatim: true });
