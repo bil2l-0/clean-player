@@ -63,6 +63,26 @@ function validateExternalHlsUrl(raw) {
   }
   return parsed.toString();
 }
+
+// Authorized SirTV mobile player direct-HLS support. Only the exact CDN host
+// is allowed, so this endpoint cannot be used as an arbitrary URL proxy.
+function validateBrightcoveUrl(raw, playlistOnly = false) {
+  let parsed;
+  try { parsed = new URL(raw); } catch { throw new Error('رابط Brightcove غير صالح'); }
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  const safePath = parts.length > 0 &&
+    parts.every(part => /^[a-z0-9._~%-]+$/i.test(part) && decodeURIComponent(part) !== '..');
+  if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'fastly.live.brightcove.com' ||
+      parsed.username || parsed.password || !safePath ||
+      (playlistOnly && !/\.m3u8$/i.test(parsed.pathname))) {
+    throw new Error('مصدر Brightcove غير مسموح');
+  }
+  return parsed.toString();
+}
+function validateExternalMediaUrl(raw) {
+  try { return validateExternalHlsUrl(raw); } catch {}
+  return validateBrightcoveUrl(raw, false);
+}
 function validateOfficialArryadiaEventUrl(raw) {
   let parsed;
   try { parsed = new URL(raw); } catch { throw new Error('رابط مشغّل SNRT غير صالح'); }
@@ -109,6 +129,7 @@ function validateStreamUrl(raw) {
   const officialArryadiaUrl = officialArryadiaEventFromHls(raw);
   if (officialArryadiaUrl) return validateOfficialArryadiaEventUrl(officialArryadiaUrl);
   try { return validateExternalHlsUrl(raw); } catch {}
+  try { return validateBrightcoveUrl(raw, true); } catch {}
   return validateOfficialArryadiaEventUrl(raw);
 }
 
@@ -247,8 +268,7 @@ function loadSavedStreams() {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     const next = new Map();
     for (const [matchUrl, item] of Object.entries(saved || {})) {
-      try {
-        const validMatchUrl = sourceMatchUrl(matchUrl, 'https://tvsiiir.co/');
+      try {        const validMatchUrl = sourceMatchUrl(matchUrl, 'https://tvsiiir.co/');
         const streamUrl = validateStreamUrl(item && item.streamUrl);
         if (validMatchUrl && streamUrl) {
           next.set(validMatchUrl, { at: Number(item.at) || Date.now(), streamUrl });
@@ -480,6 +500,20 @@ async function getMatches(day) {
   }
   return refreshMatches(day);
 }
+function mobileHlsUrlFromHtml(html, base) {
+  const normalized = String(html || '').replace(/\\\//g, '/').replace(/&amp;/gi, '&').replace(/\\u0026/g, '&');
+  const re = /\\bdata-mobile-url\\s*=\\s*(["'])(.*?)\\1/gi;
+  let match;
+  while ((match = re.exec(normalized))) {
+    try {
+      const candidate = new URL(decodeHtml(match[2]), base);
+      if (candidate.hostname.toLowerCase() !== 'fastly.live.brightcove.com') continue;
+      return validateBrightcoveUrl(candidate.href, true);
+    } catch {}
+  }
+  return null;
+}
+
 function playerUrlFromHtml(html, base) {
   const normalized = String(html || '').replace(/\\\//g, '/').replace(/&amp;/gi, '&').replace(/\\u0026/g, '&');
   const values = [];
@@ -497,8 +531,7 @@ function playerUrlFromHtml(html, base) {
   return null;
 }
 function isAllowedHardHost(host) {
-  return isSirTvHost(host) || host === 'livekooravip.com' || host.endsWith('.livekooravip.com');
-}
+  return isSirTvHost(host) || host === 'livekooravip.com' || host.endsWith('.livekooravip.com');}
 function hardUrlsFromHtml(html, base) {
   const values = [];
   const normalized = String(html || '').replace(/\\\//g, '/');
@@ -557,7 +590,9 @@ async function discoverStream(matchUrl) {
     return cached;
   }
   const pageHtml = await fetchText(valid, 20000);
-  let streamUrl = playerUrlFromHtml(pageHtml, valid) || dynamicPlayerUrlFromHtml(pageHtml, valid);
+  // SirTV's mobile player exposes its direct HLS playlist in data-mobile-url.
+  let streamUrl = mobileHlsUrlFromHtml(pageHtml, valid) ||
+    playerUrlFromHtml(pageHtml, valid) || dynamicPlayerUrlFromHtml(pageHtml, valid);
   if (!streamUrl) {
     for (const hardUrl of hardUrlsFromHtml(pageHtml, valid).slice(0, 3)) {
       try {
@@ -699,21 +734,28 @@ const server = http.createServer(async (req, res) => {
         streamUrl = validateOfficialArryadiaEventUrl(body.streamUrl);
         isOfficialEvent = true;
       } catch {
-        try { streamUrl = validatePlayerUrl(body.streamUrl); }
+        try { streamUrl = validateStreamUrl(body.streamUrl); }
         catch (error) {
           return send(res, 422, JSON.stringify({ ok: false, error: String(error.message || error) }), 'application/json');
         }
       }
       if (!isOfficialEvent) {
-        const player = new URL(streamUrl);
-        const playerMatch = player.searchParams.get('match') || player.searchParams.get('m') || '';
-        if (!/^\d+$/.test(playerMatch) || !player.searchParams.get('key')) {
-          return send(res, 422, JSON.stringify({ ok: false, error: 'player URL is missing match/key' }), 'application/json');
-        }
-        const matchQuery = new URL(matchUrl).searchParams;
-        const sourceMatch = matchQuery.get('match') || matchQuery.get('m') || matchQuery.get('fixture') || '';
-        if (sourceMatch && /^\d+$/.test(sourceMatch) && sourceMatch !== playerMatch) {
-          return send(res, 422, JSON.stringify({ ok: false, error: 'player match ID does not match fixture URL' }), 'application/json');
+        try {
+          const player = new URL(validatePlayerUrl(streamUrl));
+          const playerMatch = player.searchParams.get('match') || player.searchParams.get('m') || '';
+          if (!/^\d+$/.test(playerMatch) || !player.searchParams.get('key')) {
+            return send(res, 422, JSON.stringify({ ok: false, error: 'player URL is missing match/key' }), 'application/json');
+          }
+          const matchQuery = new URL(matchUrl).searchParams;
+          const sourceMatch = matchQuery.get('match') || matchQuery.get('m') || matchQuery.get('fixture') || '';
+          if (sourceMatch && /^\d+$/.test(sourceMatch) && sourceMatch !== playerMatch) {
+            return send(res, 422, JSON.stringify({ ok: false, error: 'player match ID does not match fixture URL' }), 'application/json');
+          }
+        } catch {
+          try { validateBrightcoveUrl(streamUrl, true); }
+          catch (error) {
+            return send(res, 422, JSON.stringify({ ok: false, error: String(error.message || error) }), 'application/json');
+          }
         }
       }
 
@@ -747,8 +789,7 @@ const server = http.createServer(async (req, res) => {
       }
       // Persist on the running server as well as in the bot's GitHub commit.
       try {
-        const dataDir = path.join(__dirname, 'data');
-        const streamsFile = path.join(dataDir, 'streams.json');
+        const dataDir = path.join(__dirname, 'data');        const streamsFile = path.join(dataDir, 'streams.json');
         fs.mkdirSync(dataDir, { recursive: true });
         let savedStreams = {};
         try { savedStreams = JSON.parse(fs.readFileSync(streamsFile, 'utf8')); } catch {}
@@ -870,16 +911,19 @@ const server = http.createServer(async (req, res) => {
       const src = u.searchParams.get('u');
       if (!src) return send(res, 400, '# missing u');
       let externalSource = false;
-      try { externalSource = new URL(src).hostname.toLowerCase() === 'cdn.live.easybroadcast.io'; } catch {}
+      try {
+        const host = new URL(src).hostname.toLowerCase();
+        externalSource = host === 'cdn.live.easybroadcast.io' || host === 'fastly.live.brightcove.com';
+      } catch {}
       if (externalSource) {
-        const external = validateExternalHlsUrl(src);
+        const external = validateExternalMediaUrl(src);
         const upstream = await fetch(external, {
           redirect: 'follow',
           signal: AbortSignal.timeout(20000),
           headers: { 'User-Agent': UA, 'Referer': 'https://snrt.player.easybroadcast.io/', 'Accept': '*/*' }
         });
         if (!upstream.ok) return send(res, upstream.status, '# upstream HLS HTTP ' + upstream.status, 'application/vnd.apple.mpegurl');
-        const finalUrl = validateExternalHlsUrl(upstream.url);
+        const finalUrl = validateExternalMediaUrl(upstream.url);
         const contentType = upstream.headers.get('content-type') || '';
         const isPlaylist = /\.m3u8(?:$|\?)/i.test(finalUrl) || /mpegurl/i.test(contentType);
         if (isPlaylist) {
@@ -891,12 +935,15 @@ const server = http.createServer(async (req, res) => {
             // segments and encryption keys must inherit the same short-lived
             // token parameters or the CDN rejects them with 403.
             if (child.hostname.toLowerCase() === parent.hostname.toLowerCase()) {
-              for (const key of ['token', 'expires', 'token_path']) {
+              const keys = parent.hostname.toLowerCase() === 'fastly.live.brightcove.com'
+                ? [...parent.searchParams.keys()] : ['token', 'expires', 'token_path'];
+              for (const key of keys) {
                 if (!child.searchParams.has(key) && parent.searchParams.has(key)) {
                   child.searchParams.set(key, parent.searchParams.get(key));
                 }
               }
             }
+            validateExternalMediaUrl(child.href);
             return '/api/live.m3u8?u=' + encodeURIComponent(child.href);
           };
           playlist = playlist.split(/\r?\n/).map(line => {
