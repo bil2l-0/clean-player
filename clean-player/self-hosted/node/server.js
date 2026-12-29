@@ -526,8 +526,41 @@ async function refreshMatches(day) {
       }
       return cards;
     });
-    // Query both SirTV mirrors at once and use the first one returning usable fixtures.
-    const cards = await Promise.any(attempts);
+    // Merge every healthy SirTV mirror. Using Promise.any here silently dropped
+    // fixtures that existed only on the slower/secondary mirror.
+    const settled = await Promise.allSettled(attempts);
+    const usable = settled.filter(item => item.status === 'fulfilled').map(item => item.value);
+    if (!usable.length) {
+      const reasons = settled.map(item => item.reason && item.reason.message).filter(Boolean);
+      throw new Error('No usable SirTV schedule mirrors: ' + reasons.join('; '));
+    }
+
+    const merged = new Map();
+    for (const cards of usable) {
+      for (const match of cards) {
+        const key = fixtureIdFromUrl(match.matchUrl) || match.id;
+        const previous = merged.get(key);
+        if (!previous) {
+          merged.set(key, match);
+          continue;
+        }
+        const streamUrl = previous.streamUrl || match.streamUrl || null;
+        merged.set(key, {
+          ...previous,
+          homeLogo: previous.homeLogo || match.homeLogo,
+          awayLogo: previous.awayLogo || match.awayLogo,
+          matchUrl: previous.matchUrl || match.matchUrl,
+          startsAt: previous.startsAt || match.startsAt,
+          streamUrl,
+          status: streamUrl ? 'live'
+            : previous.status === 'live' || match.status === 'live' ? 'live'
+            : previous.status === 'finished' && match.status === 'finished' ? 'finished'
+            : 'scheduled'
+        });
+      }
+    }
+    const cards = [...merged.values()].sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt));
+    console.log('Merged SirTV schedule mirrors:', usable.length, 'healthy mirrors;', cards.length, day, 'fixtures.');
     const result = { at: Date.now(), day, matches: cards };
     matchesCache.set(day, result);
     return result;
