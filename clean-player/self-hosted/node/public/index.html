@@ -463,6 +463,8 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
     if(!routeMatchId) return;
     loadMatches(activeDay,false);
   });
+  // In embed mode, start resolving the requested fixture immediately; do not wait for the schedule UI.
+  if(routeMatchId) restoreRouteMatch([]);
   loadMatches('today',false);
   setInterval(function(){loadMatches(activeDay,true);},20000);
 
