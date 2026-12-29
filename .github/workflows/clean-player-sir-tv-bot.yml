@@ -45,7 +45,6 @@ jobs:
         env:
           CLEAN_PLAYER_URL: https://clean-player.enzonic.dev
           CLEAN_PLAYER_BOT_TOKEN: ${{ secrets.CLEAN_PLAYER_BOT_TOKEN }}
-        env:
           STREAM_WATCH_MINUTES: 40
         run: node clean-player/self-hosted/node/scripts/sir-tv-stream-bot.cjs
 
