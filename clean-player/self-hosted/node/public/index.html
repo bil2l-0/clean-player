@@ -295,15 +295,25 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
     routeMatchId=String(match.id).toLowerCase();
     routeMatchOpened=routeMatchId;
   }
-  function restoreRouteMatch(items){
+  async function restoreRouteMatch(items){
     if(!routeMatchId || routeMatchOpened===routeMatchId) return false;
-    const match=(items||[]).find(item=>String(item.id||'').toLowerCase()===routeMatchId);
-    if(!match) return false;
-    routeMatchOpened=routeMatchId;
+    const requestedId=routeMatchId;
+    let match=null;
+    // Resolve the exact fixture directly, independent of which day tab or
+    // schedule list is currently rendered. This prevents /embed/m-ID from
+    // opening the schedule page without selecting its own match.
+    try{
+      const response=await fetch('/api/match/'+encodeURIComponent(requestedId),{cache:'no-store'});
+      const data=await response.json();
+      if(response.ok && data.ok && data.match) match=data.match;
+    }catch(_){}
+    if(!match) match=(items||[]).find(item=>String(item.id||'').toLowerCase()===requestedId)||null;
+    if(!match || routeMatchId!==requestedId) return false;
+    routeMatchOpened=requestedId;
     const card=[...matchesList.querySelectorAll('.match-card')].find(el=>el.getAttribute('aria-label')===match.home+' ضد '+match.away);
     const hint=card?card.querySelector('.match-hint'):null;
-    if(card && hint) openMatch(match,card,hint);
-    else openMatch(match,{disabled:false},{textContent:''});
+    if(card && hint) await openMatch(match,card,hint);
+    else await openMatch(match,{disabled:false},{textContent:''});
     return true;
   }
 
@@ -368,17 +378,22 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
         renderMatches(data.matches||[]);
         matchesMeta.textContent=(data.matches||[]).length+' مباراة · تحديث كل 20 ثانية والبحث عن البث تلقائياً';
         if(routeMatchId && routeMatchOpened!==routeMatchId){
-          routeCheckedDays.add(day);
-          const found=restoreRouteMatch(data.matches||[]);
-          if(!found && routeCheckedDays.size<2){
-            const otherDay=day==='today'?'tomorrow':'today';
-            activeDay=otherDay;
-            todayTab.classList.toggle('active',otherDay==='today');
-            tomorrowTab.classList.toggle('active',otherDay==='tomorrow');
-            loadMatches(otherDay,false);
-          }else if(!found){
-            matchesMeta.textContent='لم يتم العثور على المباراة المطلوبة في جدول اليوم أو الغد.';
-          }
+          const requestedId=routeMatchId;
+          restoreRouteMatch(data.matches||[]).then(found=>{
+            if(found || routeMatchId!==requestedId || routeMatchOpened===requestedId) return;
+            if(routeCheckedDays.size<2){
+              routeCheckedDays.add(day);
+              const otherDay=day==='today'?'tomorrow':'today';
+              if(activeDay!==otherDay){
+                activeDay=otherDay;
+                todayTab.classList.toggle('active',otherDay==='today');
+                tomorrowTab.classList.toggle('active',otherDay==='tomorrow');
+                loadMatches(otherDay,false);
+              }
+            }else{
+              matchesMeta.textContent='لم يتم العثور على المباراة المطلوبة في جدول اليوم أو الغد.';
+            }
+          });
         }
       }
     }catch(error){
