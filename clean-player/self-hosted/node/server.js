@@ -605,7 +605,7 @@ function mobileHlsUrlFromHtml(html, base) {
 function playerUrlFromHtml(html, base) {
   const normalized = String(html || '').replace(/\\\//g, '/').replace(/&amp;/gi, '&').replace(/\\u0026/g, '&');
   const values = [];
-  const re = /(?:https?:)?\/\/[^"'\s<>\\]+playerv5\.php[^"'\s<>\\]*|(?:src|data-src|href)\s*=\s*["']([^"']*playerv5\.php[^"']*)["']/gi;
+  const re = /(?:https?:)?\/\/[^"'\s<>\\]+(?:playerv?\w*|player\w*)\.php[^"'\s<>\\]*|(?:src|data-src|href)\s*=\s*["']([^"']*(?:playerv?\w*|player\w*)\.php[^"']*)["']/gi;
   let m;
   while ((m = re.exec(normalized))) values.push(m[1] || m[0]);
   for (const value of values) {
