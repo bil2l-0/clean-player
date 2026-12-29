@@ -171,55 +171,83 @@ async function main() {
   if (!TOKEN) throw new Error('Missing CLEAN_PLAYER_BOT_TOKEN secret.');
   console.log('Clean Player SirTV stream bot started:', BASE_URL);
 
-  const result = await api('/api/bot/stream-candidates');
-  const matches = result.matches || [];
-  console.log('Fixtures to inspect:', matches.length);
-
-  if (!matches.length) return;
-
-  const browser = await puppeteer.launch({
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
-  });
+  const WATCH_MINUTES = Math.max(5, Number(process.env.STREAM_WATCH_MINUTES) || 40);
+  const POLL_MS = 60 * 1000;
+  const deadline = Date.now() + WATCH_MINUTES * 60 * 1000;
+  let browser = null;
+  let cycle = 0;
 
   try {
-    for (const match of matches) {
-      const label = match.home + ' vs ' + match.away;
-      console.log('\nInspecting:', label, '|', match.matchUrl);
-
+    while (Date.now() < deadline) {
+      cycle++;
+      let matches = [];
       try {
-        const playerUrl = await findPlayerUrl(browser, match.matchUrl);
-        if (!playerUrl) {
-          console.log('No player iframe available yet; will retry next bot cycle.');
-          continue;
-        }
-
-        const playerMatch = new URL(playerUrl).searchParams.get('match');
-        const fixtureMatch = new URL(match.matchUrl).searchParams.get('match')
-          || new URL(match.matchUrl).searchParams.get('m')
-          || new URL(match.matchUrl).searchParams.get('fixture');
-
-        if (fixtureMatch && /^\d+$/.test(fixtureMatch) && fixtureMatch !== playerMatch) {
-          console.log('Rejected player URL: match ID mismatch.');
-          continue;
-        }
-
-        const saved = await api('/api/bot/save-stream', {
-          method: 'POST',
-          body: JSON.stringify({ matchUrl: match.matchUrl, streamUrl: playerUrl })
+        const result = await api('/api/bot/stream-candidates');
+        matches = (result.matches || []).filter(match => {
+          const kickoff = Date.parse(match.startsAt || '');
+          if (!Number.isFinite(kickoff)) return false;
+          const now = Date.now();
+          // Inspect from 30 minutes before kickoff through four hours after it.
+          return kickoff <= now + 30 * 60 * 1000 && kickoff >= now - 4 * 60 * 60 * 1000;
         });
-
-        saveLocalStream(match.matchUrl, playerUrl);
-        console.log('Saved:', label, '| status:', saved.status, '|', playerUrl);
+        console.log('Poll', cycle, '- candidates in 30-minute/live window:', matches.length);
       } catch (error) {
-        console.error('Failed:', label, '-', error.message);
+        console.error('Could not load stream candidates; will retry in 60 seconds:', error.message);
+      }
+
+      if (matches.length) {
+        if (!browser) {
+          browser = await puppeteer.launch({
+            headless: true,
+            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+          });
+        }
+
+        for (const match of matches) {
+          const label = match.home + ' vs ' + match.away;
+          console.log('\nInspecting:', label, '|', match.matchUrl);
+
+          try {
+            const playerUrl = await findPlayerUrl(browser, match.matchUrl);
+            if (!playerUrl) {
+              console.log('No player iframe available yet; will retry in the next 60-second poll.');
+              continue;
+            }
+
+            const playerMatch = new URL(playerUrl).searchParams.get('match');
+            const fixtureMatch = new URL(match.matchUrl).searchParams.get('match')
+              || new URL(match.matchUrl).searchParams.get('m')
+              || new URL(match.matchUrl).searchParams.get('fixture');
+
+            if (fixtureMatch && /^\d+$/.test(fixtureMatch) && fixtureMatch !== playerMatch) {
+              console.log('Rejected player URL: match ID mismatch.');
+              continue;
+            }
+
+            const saved = await api('/api/bot/save-stream', {
+              method: 'POST',
+              body: JSON.stringify({ matchUrl: match.matchUrl, streamUrl: playerUrl })
+            });
+
+            saveLocalStream(match.matchUrl, playerUrl);
+            console.log('Saved:', label, '| status:', saved.status, '|', playerUrl);
+          } catch (error) {
+            console.error('Failed:', label, '-', error.message);
+          }
+        }
+      }
+
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        console.log('Next stream check in 60 seconds.');
+        await new Promise(resolve => setTimeout(resolve, Math.min(POLL_MS, remaining)));
       }
     }
   } finally {
-    await browser.close();
+    if (browser) await browser.close().catch(() => {});
   }
 
-  console.log('\nBot cycle completed.');
+  console.log('Minute-by-minute stream discovery finished after', WATCH_MINUTES, 'minutes.');
 }
 
 main().catch(error => {
