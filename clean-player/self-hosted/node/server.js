@@ -762,8 +762,12 @@ const server = http.createServer(async (req, res) => {
       const matches = allMatches
         .filter(match => {
           if (!match.matchUrl || match.status === 'finished') return false;
+          const kickoff = Date.parse(match.startsAt || '');
+          const now = Date.now();
+          // Start checking 30 minutes before kickoff and keep checking live matches.
+          if (!Number.isFinite(kickoff) || kickoff > now + 30 * 60 * 1000 || kickoff < now - 4 * 60 * 60 * 1000) return false;
           const saved = findCachedStream(match.matchUrl);
-          return !match.streamUrl || !saved || Date.now() - Number(saved.at || 0) >= STREAM_RECHECK_MS;
+          return !match.streamUrl || !saved || now - Number(saved.at || 0) >= STREAM_RECHECK_MS;
         })
         .map(match => ({
           id: match.id, home: match.home, away: match.away,
@@ -872,7 +876,29 @@ const server = http.createServer(async (req, res) => {
         }
       }
       if (!found) {
-        return send(res, 404, JSON.stringify({ ok: false, error: 'fixture not found in current schedule cache' }), 'application/json');
+        // The source schedule cache can be stale or temporarily incomplete.
+        // Refresh both SirTV days once before rejecting a valid stream.
+        for (const day of ['today', 'tomorrow']) {
+          try { await refreshMatches(day); }
+          catch (error) { console.warn('Could not refresh ' + day + ' schedule before saving stream:', error.message); }
+        }
+        const fixtureId = fixtureIdFromUrl(matchUrl);
+        for (const cached of matchesCache.values()) {
+          for (const match of cached.matches) {
+            const sameFixture = match.matchUrl === matchUrl ||
+              (fixtureId && fixtureIdFromUrl(match.matchUrl) === fixtureId);
+            if (!sameFixture) continue;
+            if (match.status === 'finished') {
+              return send(res, 409, JSON.stringify({ ok: false, error: 'match is finished' }), 'application/json');
+            }
+            match.streamUrl = streamUrl;
+            match.status = 'live';
+            found = true;
+          }
+        }
+      }
+      if (!found) {
+        return send(res, 404, JSON.stringify({ ok: false, error: 'fixture not found after refreshing SirTV schedules' }), 'application/json');
       }
       const savedAt = Date.now();
       streamCache.set(matchUrl, { at: savedAt, streamUrl });
