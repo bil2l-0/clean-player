@@ -611,7 +611,7 @@ function playerUrlFromHtml(html, base) {
   for (const value of values) {
     try {
       const u = new URL(value.replace(/\\\//g, '/'), base);
-      if (!isSirTvHost(u.hostname) || !/^\/playerv5\.php$/i.test(u.pathname)) continue;
+      if (!isSirTvHost(u.hostname) || !/^\/(?:playerv?\w*|player\w*)\.php$/i.test(u.pathname)) continue;
       if (!/^\d+$/.test(u.searchParams.get('match') || '') || !u.searchParams.get('key')) continue;
       return u.href;
     } catch {}
