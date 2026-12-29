@@ -73,7 +73,7 @@ jobs:
               const old = remote[url];
               if (!old || Number(item.at || 0) >= Number(old.at || 0)) remote[url] = item;
             }
-            fs.writeFileSync(file, JSON.stringify(remote, null, 2) + "\\n");
+            fs.writeFileSync(file, JSON.stringify(remote, null, 2) + "\n");
           ' "$FILE"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
