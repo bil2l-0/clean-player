@@ -23,7 +23,7 @@ concurrency:
 jobs:
   discover-and-save-streams:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -45,6 +45,8 @@ jobs:
         env:
           CLEAN_PLAYER_URL: https://clean-player.enzonic.dev
           CLEAN_PLAYER_BOT_TOKEN: ${{ secrets.CLEAN_PLAYER_BOT_TOKEN }}
+        env:
+          STREAM_WATCH_MINUTES: 40
         run: node clean-player/self-hosted/node/scripts/sir-tv-stream-bot.cjs
 
       - name: Refresh live legacy players, prune SirTV-removed fixtures, and normalize Arryadia links
@@ -57,13 +59,29 @@ jobs:
       - name: Persist discovered stream URLs in the repository
         if: always()
         run: |
+          set -e
+          FILE="clean-player/self-hosted/node/data/streams.json"
+          cp "$FILE" /tmp/streams-local.json
+          git fetch origin main
+          git reset --hard origin/main
+          node -e '
+            const fs = require("fs");
+            const file = process.argv[1];
+            const local = JSON.parse(fs.readFileSync("/tmp/streams-local.json", "utf8"));
+            let remote = {};
+            try { remote = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+            for (const [url, item] of Object.entries(local)) {
+              const old = remote[url];
+              if (!old || Number(item.at || 0) >= Number(old.at || 0)) remote[url] = item;
+            }
+            fs.writeFileSync(file, JSON.stringify(remote, null, 2) + "\\n");
+          ' "$FILE"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add clean-player/self-hosted/node/data/streams.json
+          git add "$FILE"
           if ! git diff --cached --quiet; then
             git commit -m "Update discovered SirTV stream links"
-            git pull --rebase origin main
-            git push
+            git push origin HEAD:main
           else
             echo "No new stream URLs to persist."
           fi
