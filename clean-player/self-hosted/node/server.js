@@ -775,6 +775,17 @@ const server = http.createServer(async (req, res) => {
     }
     if (u.pathname === '/health') return send(res, 200, 'ok');
 
+    const directMatchRoute = u.pathname.match(/^\/api\/match\/(m-\d+)\/?$/i);
+    if (directMatchRoute && req.method === 'GET') {
+      const wantedId = directMatchRoute[1].toLowerCase();
+      const allMatches = await getAvailableBotMatches();
+      const match = allMatches.find(item => String(item.id || '').toLowerCase() === wantedId);
+      if (!match) {
+        return send(res, 404, JSON.stringify({ ok: false, error: 'match not found in today/tomorrow schedules' }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+      }
+      return send(res, 200, JSON.stringify({ ok: true, match }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+    }
+
     if (u.pathname === '/api/matches') {
       const day = u.searchParams.get('day') || 'today';
       const result = await getMatches(day);
