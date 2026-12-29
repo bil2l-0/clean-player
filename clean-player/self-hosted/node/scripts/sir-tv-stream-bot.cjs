@@ -21,10 +21,13 @@ function isPlayerUrl(value) {
   try {
     const u = new URL(value);
     const host = u.hostname.toLowerCase();
-    const allowed = ['siiir.online', 'sirtv.info', 'sirtv.top']
-      .some(root => host === root || host.endsWith('.' + root));
+    // Keep this allowlist in sync with server.js validatePlayerUrl().
+    const allowed = [
+      'tvsiir.co', 'tvsiiir.co', 'siiiir.kora-live.app',
+      'siiir.online', 'sirtv.info', 'sirtv.top'
+    ].some(root => host === root || host.endsWith('.' + root));
     return u.protocol === 'https:' && allowed &&
-      /^\/playerv5\.php$/i.test(u.pathname) &&
+      /^\/(?:playerv?\w*|player\w*)\.php$/i.test(u.pathname) &&
       /^\d+$/.test(u.searchParams.get('match') || '') &&
       Boolean(u.searchParams.get('key'));
   } catch {
