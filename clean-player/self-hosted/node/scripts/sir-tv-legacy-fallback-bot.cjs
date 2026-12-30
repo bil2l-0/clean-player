@@ -8,6 +8,8 @@ const BASE_URL = (process.env.CLEAN_PLAYER_URL || 'https://clean-player.enzonic.
 const STREAMS_FILE = path.join(__dirname, '..', 'data', 'streams.json');
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const LISTS = [
+  'https://tv-siir.live/today-matches/',
+  'https://tv-siir.live/tomorrow-matches/',
   'https://tvsiiir.co/today-matches/',
   'https://tvsiir.co/today-matches/',
   'https://tvsiiir.co/tomorrow-matches/',
@@ -77,7 +79,7 @@ function allowedMatchUrl(value, base) {
   try {
     const u = new URL(value, base);
     const host = u.hostname.toLowerCase();
-    const allowed = ['tvsiir.co','tvsiiir.co','siiiir.kora-live.app','sirtv.info','n2.sirtv.info']
+    const allowed = ['tv-siir.live','tvsiir.live','tvsiir.co','tvsiiir.co','siiiir.kora-live.app','sirtv.info','n2.sirtv.info']
       .some(root => host === root || host.endsWith('.' + root));
     const id = u.searchParams.get('m') || u.searchParams.get('match') || u.searchParams.get('fixture');
     const pathOk = /\/(?:match|matches|game|fixture)(?:\/|$)/i.test(u.pathname);
@@ -142,7 +144,7 @@ function officialArryadiaEventFromHls(value, base) {
 function isHard(value, base) {
   try {
     const u = new URL(value, base), h = u.hostname.toLowerCase();
-    const allowed = ['tvsiir.co','tvsiiir.co','siiiir.kora-live.app','sirtv.info','siiir.online','sirtv.top','livekooravip.com']
+    const allowed = ['tv-siir.live','tvsiir.live','tvsiir.co','tvsiiir.co','siiiir.kora-live.app','sirtv.info','siiir.online','sirtv.top','livekooravip.com']
       .some(x => h === x || h.endsWith('.' + x));
     return u.protocol === 'https:' && allowed && /^\/hard\/[a-z0-9_-]+\.html$/i.test(u.pathname);
   } catch { return false; }
@@ -195,7 +197,7 @@ async function findFixture(page, match) {
     const hrefOf = card => {
       for (const a of card.querySelectorAll('a[href]')) {
         const u = new URL(a.href, location.href), h=u.hostname.toLowerCase();
-        const ok = ['tvsiir.co','tvsiiir.co','siiiir.kora-live.app','sirtv.info','n2.sirtv.info']
+        const ok = ['tv-siir.live','tvsiir.live','tvsiir.co','tvsiiir.co','siiiir.kora-live.app','sirtv.info','n2.sirtv.info']
           .some(x => h===x || h.endsWith('.'+x));
         const id = u.searchParams.get('m') || u.searchParams.get('match') || u.searchParams.get('fixture');
         if (u.protocol==='https:' && ok && (/\/(?:match|matches|game|fixture)(?:\/|$)/i.test(u.pathname) || /^\d+$/.test(id||''))) return u.href;
@@ -414,7 +416,10 @@ async function main() {
       // but never abort stream discovery: reconciliation is housekeeping and
       // must not prevent the Arryadia/SNRT fallback from finding a player.
       let reconciled = false;
-      for (let attempt = 1; attempt <= 2; attempt++) {
+      // Cloudflare 502s can persist across a single retry while the app origin
+      // is recovering. Give the API up to three attempts without blocking the
+      // separate stream-discovery work for the rest of this workflow.
+      for (let attempt = 1; attempt <= 3; attempt++) {
         try {
           const response = await fetch(BASE_URL + '/api/bot/remove-matches', {
             method: 'POST',
@@ -437,11 +442,11 @@ async function main() {
           reconciled = true;
           break;
         } catch (error) {
-          console.warn('Clean Player schedule reconciliation attempt ' + attempt + '/2 failed:', error.message);
-          if (attempt < 2 && (error.status === 502 || /502|503|504|timeout|fetch failed/i.test(error.message))) {
+          console.warn('Clean Player schedule reconciliation attempt ' + attempt + '/3 failed:', error.message);
+          if (attempt < 3 && (error.status === 502 || /502|503|504|timeout|fetch failed/i.test(error.message))) {
             console.log('Waiting 60 seconds before retry; stream discovery will continue even if retry fails.');
             await sleep(60000);
-          } else if (attempt < 2) {
+          } else if (attempt < 3) {
             break;
           }
         }
