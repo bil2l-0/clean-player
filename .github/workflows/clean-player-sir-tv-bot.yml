@@ -7,6 +7,7 @@ on:
       - 'clean-player/self-hosted/node/server.js'
       - 'clean-player/self-hosted/node/scripts/sir-tv-stream-bot.cjs'
       - 'clean-player/self-hosted/node/scripts/sir-tv-legacy-fallback-bot.cjs'
+      - 'clean-player/self-hosted/node/scripts/run-snrt-botola-bot.cjs'
       - '.github/workflows/clean-player-sir-tv-bot.yml'
       - '.github/workflows/clean-player-sir-tv-legacy-fallback.yml'
   schedule:
@@ -47,6 +48,13 @@ jobs:
           CLEAN_PLAYER_BOT_TOKEN: ${{ secrets.CLEAN_PLAYER_BOT_TOKEN }}
           STREAM_WATCH_MINUTES: 40
         run: node clean-player/self-hosted/node/scripts/sir-tv-stream-bot.cjs
+
+      - name: Fetch official SNRT Live Arryadia stream for Moroccan Botola matches
+        continue-on-error: true
+        env:
+          CLEAN_PLAYER_URL: https://clean-player.enzonic.dev
+          CLEAN_PLAYER_BOT_TOKEN: ${{ secrets.CLEAN_PLAYER_BOT_TOKEN }}
+        run: node clean-player/self-hosted/node/scripts/run-snrt-botola-bot.cjs
 
       - name: Refresh live legacy players, prune SirTV-removed fixtures, and normalize Arryadia links
         if: always()
