@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const BASE_URL = (process.env.CLEAN_PLAYER_URL || 'https://clean-player.enzonic.dev').replace(/\\/+$/, '');
+const BASE_URL = (process.env.CLEAN_PLAYER_URL || 'https://clean-player.enzonic.dev').replace(/\/+$/, '');
 const TOKEN = process.env.CLEAN_PLAYER_BOT_TOKEN;
 const SOURCE_PAGE_URL = 'https://snrtlive.ma/fr/arryadia';
 const STREAMS_FILE = path.join(__dirname, '..', 'data', 'streams.json');
@@ -29,9 +29,9 @@ const BOTOLA_CLUB_GROUPS = [
 
 function normalize(value) {
   return String(value || '').toLowerCase().normalize('NFD')
-    .replace(/[\\u0300-\\u036f]/g, '')
-    .replace(/[\\u064B-\\u065F\\u0670\\u0640]/g, '')
-    .replace(/[^\\p{L}\\p{N}]/gu, '');
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[^\p{L}\p{N}]/gu, '');
 }
 function isBotolaMatch(match) {
   const names = [normalize(match.home), normalize(match.away)].filter(Boolean);
@@ -40,15 +40,12 @@ function isBotolaMatch(match) {
     return names.some(name => known.some(alias => alias && (name === alias || name.includes(alias) || alias.includes(name))));
   });
 }
-function decodeHtml(value) {
-  return String(value || '').replace(/&amp;/gi, '&').replace(/&#x2F;/gi, '/').replace(/&#47;/g, '/');
-}
 function officialEventUrl(value, base = SOURCE_PAGE_URL) {
   try {
-    const u = new URL(decodeHtml(value), base);
+    const u = new URL(String(value || '').replace(/&amp;/g, '&'), base);
     if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'snrt.player.easybroadcast.io') return null;
-    return /^\\/events\\/73_arryadia_[a-z0-9_-]+\\/?$/i.test(u.pathname)
-      ? u.origin + u.pathname.replace(/\\/$/, '') : null;
+    return /^\/events\/73_arryadia_[a-z0-9_-]+\/?$/i.test(u.pathname)
+      ? u.origin + u.pathname.replace(/\/$/, '') : null;
   } catch { return null; }
 }
 
@@ -66,24 +63,21 @@ async function findOfficialPlayerUrl() {
   if (!response.ok) throw new Error('SNRT Live Arryadia returned HTTP ' + response.status);
   const html = await response.text();
   const candidates = [];
-  const tagPattern = /<(?:iframe|embed|a)\\b[^>]*>/gi;
+  const tagPattern = /<(?:iframe|embed|a)\b[^>]*>/gi;
   for (const tagMatch of html.matchAll(tagPattern)) {
     const tag = tagMatch[0];
     for (const attr of ['src', 'data-src', 'data-lazy-src', 'href']) {
-      const re = new RegExp('\\\\b' + attr + '\\\\s*=\\\\s*(?:"([^"]*)"|\\'([^\\']*)\\'|([^\\\\s>]+))', 'i');
+      const re = new RegExp('\\b' + attr + '\\s*=\\s*(?:"([^"]*)"|\\'([^\\']*)\\'|([^\\s>]+))', 'i');
       const m = re.exec(tag);
       const value = m && (m[1] || m[2] || m[3]);
       const event = value && officialEventUrl(value);
       if (event) candidates.push(event);
     }
   }
-  // Also inspect escaped iframe URLs embedded in page scripts/JSON.
-  for (const m of html.matchAll(/https?:\\?\\?\\/\\?\\/snrt\\.player\\.easybroadcast\\.io\\?\\/events\\?\\/73_arryadia_[a-z0-9_-]+/gi)) {
-    const event = officialEventUrl(m[0].replace(/\\\\\\//g, '/'));
-    if (event) candidates.push(event);
-  }
   const unique = [...new Set(candidates)];
-  if (!unique.length) throw new Error('Official SNRT EasyBroadcast Arryadia event iframe was not found; no YouTube or SirTV fallback will be used for Botola.');
+  if (!unique.length) {
+    throw new Error('Official SNRT EasyBroadcast Arryadia event iframe was not found; no YouTube or SirTV fallback will be used for Botola.');
+  }
   return unique[0];
 }
 async function getMatches(day) {
@@ -120,7 +114,7 @@ function persistLocal(matchUrl, streamUrl) {
   try { saved = JSON.parse(fs.readFileSync(STREAMS_FILE, 'utf8')); } catch {}
   saved[matchUrl] = { streamUrl, at: Date.now() };
   fs.mkdirSync(path.dirname(STREAMS_FILE), { recursive: true });
-  fs.writeFileSync(STREAMS_FILE, JSON.stringify(saved, null, 2) + '\\n');
+  fs.writeFileSync(STREAMS_FILE, JSON.stringify(saved, null, 2) + '\n');
 }
 
 async function main() {
@@ -129,10 +123,7 @@ async function main() {
   const streamUrl = await findOfficialPlayerUrl();
   console.log('Official SNRT Arryadia player:', streamUrl);
 
-  const schedules = await Promise.all([
-    getMatches('today'),
-    getMatches('tomorrow')
-  ]);
+  const schedules = await Promise.all([getMatches('today'), getMatches('tomorrow')]);
   const unique = new Map();
   for (const match of schedules.flat()) {
     if (!match || !match.matchUrl || match.status === 'finished' || !isBotolaMatch(match)) continue;
