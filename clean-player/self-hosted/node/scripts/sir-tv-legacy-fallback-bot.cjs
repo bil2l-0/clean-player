@@ -169,6 +169,14 @@ function saveLocalStream(matchUrl, streamUrl) {
   fs.mkdirSync(path.dirname(STREAMS_FILE), { recursive: true });
   fs.writeFileSync(STREAMS_FILE, JSON.stringify(saved, null, 2) + '\n');
 }
+function removeLocalStream(matchUrl) {
+  const saved = loadSavedStreams();
+  if (!Object.prototype.hasOwnProperty.call(saved, matchUrl)) return false;
+  delete saved[matchUrl];
+  fs.mkdirSync(path.dirname(STREAMS_FILE), { recursive: true });
+  fs.writeFileSync(STREAMS_FILE, JSON.stringify(saved, null, 2) + '\n');
+  return true;
+}
 
 // Old SirTV matching: compare both team badges first, then normalized team names.
 async function findFixture(page, match) {
@@ -507,6 +515,14 @@ async function main() {
         const streamUrl = scheduleEvent || await scrapeOne(fallbackBrowser,match);
         if(!streamUrl){console.log('No legacy player found; next cycle will retry.');continue;}
         const savedStreamUrl = officialArryadiaEventFromHls(streamUrl, match.matchUrl) || streamUrl;
+        // Moroccan Botola fixtures must use the official SNRT Arryadia player only.
+        // Never fall back to a SirTV player for these clubs when SNRT is unavailable.
+        if (isBotolaMatch(match) && !isOfficialArryadiaEvent(savedStreamUrl, match.matchUrl)) {
+          const removed = removeLocalStream(match.matchUrl);
+          console.log('Skipped non-Arryadia Botola source:', match.home, 'vs', match.away,
+            removed ? '- removed old SirTV cache' : '- no legacy cache to remove');
+          continue;
+        }
         if (!isOfficialArryadiaEvent(savedStreamUrl) && !isDirectHls(streamUrl, match.matchUrl)) {
           const playerId=new URL(streamUrl).searchParams.get('match');
           const fixtureId=new URL(match.matchUrl).searchParams.get('match')||new URL(match.matchUrl).searchParams.get('m')||new URL(match.matchUrl).searchParams.get('fixture');
