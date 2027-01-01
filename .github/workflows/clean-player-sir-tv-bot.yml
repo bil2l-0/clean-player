@@ -42,6 +42,11 @@ jobs:
         working-directory: clean-player/self-hosted/node
         run: npx puppeteer browsers install chrome
 
+      - name: Validate official Arryadia bot syntax
+        run: |
+          node --check clean-player/self-hosted/node/scripts/run-snrt-botola-bot.cjs
+          node --check clean-player/self-hosted/node/scripts/sir-tv-legacy-fallback-bot.cjs
+
       - name: Discover SirTV player URLs and save them to the schedule
         env:
           CLEAN_PLAYER_URL: https://clean-player.enzonic.dev
