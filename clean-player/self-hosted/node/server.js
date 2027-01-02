@@ -251,6 +251,27 @@ async function fetchPlaylist(referer, streamPath, variant) {
   return r.body;
 }
 
+// The quality that worked last time is tried first: every missing one costs
+// seconds (request, wait, new session, request again).
+const workingVariant = new Map();
+async function openPlaylist(src, t, requested) {
+  const known = workingVariant.get(src);
+  const cands = requested
+    ? [requested]
+    : [...new Set([known, '_hlv_hd', '_hlv_sd', '_hlv_360p', '_hlv_240p', '_hlv', '_' + t.server + '_hd', '_' + t.server].filter(Boolean))];
+  let error = null;
+  for (const variant of cands) {
+    try {
+      const body = await fetchPlaylist(src, 'kooora/' + t.id, variant);
+      if (body && body.startsWith('#EXTM3U')) {
+        if (!requested) workingVariant.set(src, variant);
+        return { body, variant };
+      }
+    } catch (e) { error = e; }
+  }
+  return { body: null, variant: null, error };
+}
+
 // ---------------------------------------------------------------------------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
@@ -695,7 +716,20 @@ function dynamicPlayerUrlFromHtml(html, base) {
     return player.href;
   } catch { return null; }
 }
-async function discoverStream(matchUrl) {
+// A saved link is served at once for up to 10 minutes; it is re-checked in the
+// background after 90 seconds, so viewers never wait for SirTV to be scraped.
+const STREAM_FRESH_MS = 90 * 1000;
+const STREAM_STALE_MS = 10 * 60 * 1000;
+const streamRefreshInFlight = new Map();
+function refreshStream(valid) {
+  let pending = streamRefreshInFlight.get(valid);
+  if (!pending) {
+    pending = scrapeStream(valid).finally(() => streamRefreshInFlight.delete(valid));
+    streamRefreshInFlight.set(valid, pending);
+  }
+  return pending;
+}
+async function discoverStream(matchUrl, options = {}) {
   const valid = sourceMatchUrl(matchUrl, 'https://tvsiiir.co/');
   if (!valid) throw new Error('Invalid SirTV match page URL');
   const cached = streamCache.get(valid);
@@ -706,10 +740,17 @@ async function discoverStream(matchUrl) {
       validateOfficialArryadiaEventUrl(cached.streamUrl);
       return cached;
     } catch {}
-    if (Date.now() - cached.at < 90000) return cached;
+    const age = Date.now() - (cached.checkedAt || cached.at);
+    if (!options.fresh && age < STREAM_STALE_MS) {
+      if (age >= STREAM_FRESH_MS) refreshStream(valid).catch(() => {});
+      return cached;
+    }
   } else if (cached && Date.now() - cached.at < 2500) {
     return cached;
   }
+  return refreshStream(valid);
+}
+async function scrapeStream(valid) {
   const pageHtml = await fetchText(valid, 20000);
   // The direct HLS attribute is on the playerv5 page, not always the fixture page.
   let streamUrl = mobileHlsUrlFromHtml(pageHtml, valid);
@@ -737,7 +778,11 @@ async function discoverStream(matchUrl) {
   }
 
 
-  const result = { at: Date.now(), streamUrl };
+  const previous = streamCache.get(valid);
+  // A scrape that finds nothing must not erase a link that was already known.
+  if (!streamUrl && previous?.streamUrl) return previous;
+  const now = Date.now();
+  const result = { at: previous && previous.streamUrl === streamUrl ? previous.at : now, checkedAt: now, streamUrl };
   streamCache.set(valid, result);
   return result;
 }
@@ -763,6 +808,29 @@ async function getAvailableBotMatches() {
 }
 
 loadSavedStreams();
+
+// Keep the matches that are being played ready before anyone opens them.
+let warming = false;
+async function warmLiveMatches() {
+  if (warming) return;
+  warming = true;
+  try {
+    const now = Date.now();
+    const live = (await getAvailableBotMatches()).filter(match => {
+      const kickoff = Date.parse(match.startsAt || '');
+      return match.streamUrl && match.matchUrl && match.status !== 'finished' &&
+        kickoff < now + 15 * 60 * 1000 && kickoff > now - 3 * 60 * 60 * 1000;
+    }).slice(0, 8);
+    for (const match of live) {
+      try {
+        const { streamUrl } = await discoverStream(match.matchUrl);
+        let player = null;
+        try { player = validatePlayerUrl(streamUrl); } catch {}
+        if (player) await openPlaylist(player, await resolveTarget(player));
+      } catch (e) { console.warn('Could not warm ' + match.id + ':', e.message); }
+    }
+  } finally { warming = false; }
+}
 
 const server = http.createServer(async (req, res) => {
   let u;
@@ -974,7 +1042,7 @@ const server = http.createServer(async (req, res) => {
       loadSavedStreams();
       const matchUrl = u.searchParams.get('url');
       if (!matchUrl) return send(res, 400, JSON.stringify({ ok: false, error: 'missing url' }), 'application/json');
-      const result = await discoverStream(matchUrl);
+      const result = await discoverStream(matchUrl, { fresh: u.searchParams.get('fresh') === '1' });
       return send(res, 200, JSON.stringify({ ok: true, streamUrl: result.streamUrl }), 'application/json');
     }
 
@@ -1137,19 +1205,8 @@ const server = http.createServer(async (req, res) => {
         return send(res, upstream.status === 206 ? 206 : 200, bytes, contentType || 'application/octet-stream', extra);
       }
       const t = await resolveTarget(src);
-
-      // candidate variants, in order of preference
-      const cands = u.searchParams.get('v')
-        ? [u.searchParams.get('v')]
-        : ['_hlv_hd', '_hlv_sd', '_hlv_360p', '_hlv_240p', '_hlv', '_' + t.server + '_hd', '_' + t.server];
-
-      let body = null, lastErr = null, usedVariant = null;
-      for (const v of cands) {
-        try {
-          const b = await fetchPlaylist(src, 'kooora/' + t.id, v);
-          if (b && b.startsWith('#EXTM3U')) { body = b; usedVariant = v; break; }
-        } catch (e) { lastErr = e; }
-      }
+      const { body: opened, variant: usedVariant, error: lastErr } = await openPlaylist(src, t, u.searchParams.get('v'));
+      let body = opened;
       if (!body) return send(res, 502, '# stream unavailable: ' + String((lastErr && lastErr.message) || 'no variant'));
 
       // master playlist -> route variants back through this proxy
@@ -1190,4 +1247,6 @@ server.listen(PORT, '0.0.0.0', () => {
     refreshMatches('today').catch((e) => console.warn('today schedule warm-up failed:', e.message));
     refreshMatches('tomorrow').catch((e) => console.warn('tomorrow schedule warm-up failed:', e.message));
   }, 0);
+  setTimeout(() => warmLiveMatches().catch(() => {}), 5000);
+  setInterval(() => warmLiveMatches().catch(() => {}), 60 * 1000);
 });

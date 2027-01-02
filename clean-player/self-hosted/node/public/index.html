@@ -283,7 +283,13 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
   let matchesRequest=0;
   let routeMatchId=readMatchIdFromPath();
   let routeMatchOpened='';
+  let restoring=false;
+  let currentMatchUrl='';
+  let retriedFresh=false;
   let routeCheckedDays=new Set();
+  let hls=null;
+  let currentSource='';
+  let selectedVariant='';
   function readMatchIdFromPath(){
     const match=location.pathname.match(/^\/(?:match|embed)\/(m-\d+)\/?$/i);
     return match?match[1].toLowerCase():'';
@@ -296,7 +302,8 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
     routeMatchOpened=routeMatchId;
   }
   async function restoreRouteMatch(items){
-    if(!routeMatchId || routeMatchOpened===routeMatchId) return false;
+    if(!routeMatchId || routeMatchOpened===routeMatchId || restoring) return false;
+    restoring=true;
     const requestedId=routeMatchId;
     let match=null;
     // Resolve the exact fixture directly, independent of which day tab or
@@ -307,6 +314,7 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
       const data=await response.json();
       if(response.ok && data.ok && data.match) match=data.match;
     }catch(_){}
+    restoring=false;
     if(!match) match=(items||[]).find(item=>String(item.id||'').toLowerCase()===requestedId)||null;
     if(!match || routeMatchId!==requestedId) return false;
     routeMatchOpened=requestedId;
@@ -417,7 +425,8 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
     // A playerv5 page is not a playable media URL: resolve its authorized
     // mobile HLS source through /api/stream before opening the video element.
     if(match.streamUrl && !isSirTvPlayerPage(match.streamUrl)){
-      urlIn.value='';selectedVariant='';load(match.streamUrl);loadQualities(match.streamUrl);return;
+      currentMatchUrl=match.matchUrl||'';retriedFresh=false;
+      urlIn.value='';selectedVariant='';load(match.streamUrl);queueQualities(match.streamUrl);return;
     }
     if(!match.matchUrl){
       hint.textContent='رابط صفحة المباراة غير متوفر من SirTV.';
@@ -436,8 +445,10 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
           match.streamUrl=data.streamUrl;
           urlIn.value='';
           selectedVariant='';
+          currentMatchUrl=match.matchUrl;
+          retriedFresh=false;
           load(data.streamUrl);
-          loadQualities(data.streamUrl);
+          queueQualities(data.streamUrl);
           hint.textContent='تم العثور على رابط البث من SirTV.';
           break;
         }
@@ -464,9 +475,17 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
     loadMatches(activeDay,false);
   });
   // In embed mode, start resolving the requested fixture immediately; do not wait for the schedule UI.
-  if(routeMatchId) restoreRouteMatch([]);
-  loadMatches('today',false);
-  setInterval(function(){loadMatches(activeDay,true);},20000);
+  if(document.body.classList.contains('embed-mode')){
+    // The schedule is hidden here: only open the requested match, retrying until it appears.
+    (function openRoute(){
+      showLoad('Connecting to the stream…');
+      restoreRouteMatch([]).then(function(){ if(routeMatchOpened!==routeMatchId) setTimeout(openRoute,3000); });
+    })();
+  }else{
+    if(routeMatchId) restoreRouteMatch([]);
+    loadMatches('today',false);
+    setInterval(function(){loadMatches(activeDay,true);},20000);
+  }
 
   // Start on the match schedule; load a stream only after a match is selected or a URL is entered.
   urlIn.value='';
@@ -496,9 +515,6 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
   vid.addEventListener('loadedmetadata',positionBrandMask);
   positionBrandMask();
 
-  let hls=null;
-  let currentSource='';
-  let selectedVariant='';
 
   function showLoad(txt){ ov.classList.remove('hide'); spin.style.display='block'; bigplay.style.display='none'; statusTxt.textContent=txt||'Loading…'; }
   function showPlay(){ ov.classList.remove('hide'); spin.style.display='none'; bigplay.style.display='grid'; statusTxt.textContent='Press to play'; }
@@ -611,6 +627,8 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
       hls.on(Hls.Events.ERROR,function(e,d){
         if(!d) return;
         if(d.fatal){
+          // The saved link may have expired: ask for a new one, once.
+          if(/^manifest/i.test(String(d.details||'')) && currentMatchUrl && !retriedFresh){ retriedFresh=true; reloadFresh(); return; }
           if(d.type===Hls.ErrorTypes.NETWORK_ERROR){ showLoad('Reconnecting…'); hls.startLoad(); }
           else if(d.type===Hls.ErrorTypes.MEDIA_ERROR){ hls.recoverMediaError(); }
           else { err('The stream stopped or the link expired. Paste a new link from the page.'); showPlay(); destroy(); }
@@ -681,6 +699,22 @@ body.embed-mode .badge{top:max(10px,env(safe-area-inset-top))}
   });
   volumeRange.addEventListener('input',function(){ vid.volume=Number(volumeRange.value); vid.muted=vid.volume===0; });
   vid.addEventListener('volumechange',updateVolume);
+  async function reloadFresh(){
+    showLoad('Reconnecting…');
+    try{
+      const response=await fetch('/api/stream?fresh=1&url='+encodeURIComponent(currentMatchUrl),{cache:'no-store'});
+      const data=await response.json();
+      if(data.streamUrl){ load(data.streamUrl); queueQualities(data.streamUrl); return; }
+    }catch(_){}
+    showPlay();
+  }
+  // Listing the qualities probes many upstream links, so wait until the video plays.
+  let queuedQualities=null;
+  function queueQualities(src){
+    if(queuedQualities) vid.removeEventListener('playing',queuedQualities);
+    queuedQualities=function(){ loadQualities(src); };
+    vid.addEventListener('playing',queuedQualities,{once:true});
+  }
   let qualityRequest=0;
   // The menu always opens: a greyed line explains why only Auto is available.
   function setQualityNote(text){
